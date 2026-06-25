@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ramiroaraujo.alfredo-work</string>
+
+    <!-- Pase incremental del work-track (incoming watermark-bounded + follow-up rescan). -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/ramiroaraujo/Development/alfredo/scripts/alfredo-work-cron.sh</string>
+    </array>
+
+    <!-- 4x/dia: 09, 13, 17, 20. launchd lo dispara al despertar si la Mac dormia. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Hour</key><integer>13</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Hour</key><integer>17</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>
+    </array>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/ramiroaraujo/.alfredo/work-cron.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/ramiroaraujo/.alfredo/work-cron.log</string>
+</dict>
+</plist>

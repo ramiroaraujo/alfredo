@@ -1,0 +1,8 @@
+{
+  "success": true,
+  "data": [
+    {"jid": "120363000000000001@g.us", "kind": "group", "name": "Grupo Core Uno"},
+    {"jid": "120363000000000099@g.us", "kind": "group", "name": "Grupo Nuevo Desconocido"},
+    {"jid": "5490000000001@s.whatsapp.net", "kind": "user", "name": "Un Contacto"}
+  ]
+}

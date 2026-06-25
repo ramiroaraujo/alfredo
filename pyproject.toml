@@ -1,0 +1,16 @@
+[project]
+name = "alfredo"
+version = "0.1.0"
+description = "Mayordomo familiar: destila WhatsApp + Gmail en una task list"
+requires-python = ">=3.12"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["alfredo*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,19 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.db
+*.db-journal
+data/
+.pytest_cache/
+.env
+.DS_Store
+*.local.toml
+.superpowers/
+.serena/
+
+# Python build artifacts
+*.egg-info/
+
+# Personal working notes (PII: contacts, JIDs) — keep local, never publish
+HANDOFF.md

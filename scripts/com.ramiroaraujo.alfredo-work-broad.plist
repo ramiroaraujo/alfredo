@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ramiroaraujo.alfredo-work-broad</string>
+
+    <!-- Re-evaluacion diaria: re-lee la ventana incoming completa (7d) ignorando watermarks. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/ramiroaraujo/Development/alfredo/scripts/alfredo-work-cron.sh</string>
+        <string>--broad</string>
+    </array>
+
+    <!-- 1x/dia a las 07:00, antes del primer pase recurrente. -->
+    <key>StartCalendarInterval</key>
+    <dict><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/ramiroaraujo/.alfredo/work-cron.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/ramiroaraujo/.alfredo/work-cron.log</string>
+</dict>
+</plist>

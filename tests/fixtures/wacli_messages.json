@@ -1,0 +1,43 @@
+{
+  "success": true,
+  "data": {
+    "fts": false,
+    "messages": [
+      {
+        "ChatJID": "120363000000000001@g.us",
+        "ChatName": "Grupo Core Uno",
+        "MsgID": "MSG_A",
+        "SenderJID": "5490000000002@s.whatsapp.net",
+        "SenderName": "Vecino Uno",
+        "Timestamp": "2026-06-19T01:06:40Z",
+        "FromMe": false,
+        "Text": "Cuota del kiosko vence el 25/06",
+        "DisplayText": "Cuota del kiosko vence el 25/06",
+        "Revoked": false
+      },
+      {
+        "ChatJID": "120363000000000001@g.us",
+        "ChatName": "Grupo Core Uno",
+        "MsgID": "MSG_MINE",
+        "SenderJID": "120363000000000001@g.us",
+        "SenderName": "me",
+        "Timestamp": "2026-06-19T02:00:00Z",
+        "FromMe": true,
+        "Text": "ok gracias",
+        "DisplayText": "ok gracias",
+        "Revoked": false
+      },
+      {
+        "ChatJID": "120363000000000001@g.us",
+        "ChatName": "Grupo Core Uno",
+        "MsgID": "MSG_EMPTY",
+        "SenderName": "Sticker Bot",
+        "Timestamp": "2026-06-19T03:00:00Z",
+        "FromMe": false,
+        "Text": "",
+        "DisplayText": "",
+        "Revoked": false
+      }
+    ]
+  }
+}

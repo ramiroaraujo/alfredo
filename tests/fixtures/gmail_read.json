@@ -1,0 +1,10 @@
+{
+  "thread_id": "t_1",
+  "message_id": "<abc@colegio.example>",
+  "from": {"name": "Secretaría", "email": "secretaria@colegio.example"},
+  "to": [{"name": null, "email": "usuario@example.com"}],
+  "subject": "Próximo encuentro 24/06",
+  "date": "Fri, 19 Jun 2026 14:01:25 -0300",
+  "body_text": "Estimadas familias, el próximo encuentro será el 24 de junio.",
+  "body_html": "<p>...</p>"
+}

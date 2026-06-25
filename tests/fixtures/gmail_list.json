@@ -1,0 +1,8 @@
+{
+  "messages": [
+    {"id": "g_1", "threadId": "t_1"},
+    {"id": "g_2", "threadId": "t_2"}
+  ],
+  "nextPageToken": "x",
+  "resultSizeEstimate": 2
+}
