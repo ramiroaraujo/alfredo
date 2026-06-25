@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS channels (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   kind        TEXT NOT NULL,            -- 'whatsapp' | 'email'
-  ext_id      TEXT NOT NULL UNIQUE,     -- jid de WhatsApp o dominio/email de Gmail
+  ext_id      TEXT NOT NULL UNIQUE,     -- WhatsApp jid or Gmail domain/email
   name        TEXT,
   tier        TEXT NOT NULL DEFAULT 'candidate', -- 'core'|'watch'|'candidate'|'ignored'
   notes       TEXT,
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS items (
   who            TEXT,
   confidence     REAL,
   agent_question TEXT,
-  source_ref     TEXT NOT NULL,         -- MsgID de wacli o id de Gmail
+  source_ref     TEXT NOT NULL,         -- wacli MsgID or Gmail id
   source_excerpt TEXT,
   reminder_id    TEXT,
   reminder_synced_at TEXT,
@@ -36,8 +36,8 @@ CREATE TABLE IF NOT EXISTS items (
 );
 
 CREATE TABLE IF NOT EXISTS watermarks (
-  channel_ext_id TEXT PRIMARY KEY,      -- jid o dominio/email
-  last_ts        TEXT,                  -- RFC3339 (WhatsApp) o 'YYYY-MM-DD' (Gmail)
+  channel_ext_id TEXT PRIMARY KEY,      -- jid or domain/email
+  last_ts        TEXT,                  -- RFC3339 (WhatsApp) or 'YYYY-MM-DD' (Gmail)
   last_msg_id    TEXT,
   updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );

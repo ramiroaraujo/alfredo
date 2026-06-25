@@ -1,4 +1,4 @@
-"""Wrapper de reminders-cli (keith/reminders-cli) detrás del run inyectable."""
+"""Wrapper for reminders-cli (keith/reminders-cli) behind the injectable run."""
 from __future__ import annotations
 
 import json

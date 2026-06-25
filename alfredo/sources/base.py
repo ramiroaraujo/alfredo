@@ -1,4 +1,4 @@
-"""Tipos compartidos por los collectors."""
+"""Types shared by the collectors."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -8,20 +8,20 @@ Runner = Callable[[list[str]], str]
 
 EXCERPT_LEN = 280
 
-SELF_SENDER = "Ramiro (vos)"   # etiqueta de los mensajes propios (FromMe) en DMs
+SELF_SENDER = "Ramiro (vos)"   # label for one's own messages (FromMe) in DMs
 
 
 @dataclass
 class Candidate:
     channel_kind: str       # 'whatsapp' | 'email'
-    channel_ext_id: str     # jid o dominio/email
+    channel_ext_id: str     # jid or domain/email
     channel_name: str
-    source_ref: str         # MsgID o id de Gmail
+    source_ref: str         # MsgID or Gmail id
     sender: str
-    ts: str                 # RFC3339 (WhatsApp) o 'YYYY-MM-DD' (Gmail)
+    ts: str                 # RFC3339 (WhatsApp) or 'YYYY-MM-DD' (Gmail)
     text: str
     excerpt: str
-    media_type: str | None = None   # 'document'|'image' si es adjunto a enriquecer con visión
+    media_type: str | None = None   # 'document'|'image' if it's an attachment to enrich with vision
 
     @classmethod
     def from_text(cls, *, channel_kind, channel_ext_id, channel_name,
@@ -39,6 +39,6 @@ class Candidate:
         )
 
     def with_text(self, text: str) -> "Candidate":
-        """Devuelve copia con texto (y excerpt) reemplazados — usado tras enriquecer media."""
+        """Returns a copy with text (and excerpt) replaced — used after enriching media."""
         from dataclasses import replace
         return replace(self, text=text, excerpt=text[:EXCERPT_LEN])

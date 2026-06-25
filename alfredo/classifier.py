@@ -1,4 +1,4 @@
-"""El cerebro: clasifica candidatos vía claude -p headless."""
+"""The brain: classifies candidates via claude -p headless."""
 from __future__ import annotations
 
 import json
@@ -13,13 +13,13 @@ from alfredo.sources.base import Candidate, Runner
 
 _PROMPT = Path(__file__).parent / "classifier_prompt.md"
 
-# kind → status del item resultante. 'noise' se descarta.
+# kind → status of the resulting item. 'noise' is discarded.
 _STATUS = {"action": "open", "notice": "open", "uncertain": "pending_review"}
 
-CHUNK_SIZE = 50          # candidatos por llamada a claude -p (evita prompts gigantes / timeout)
-_CLASSIFY_CONCURRENCY = 8  # llamadas claude -p en paralelo (I/O-bound: subprocess)
-_CLASSIFY_TIMEOUT = 600  # segundos por chunk
-_CLASSIFY_ATTEMPTS = 3   # reintentos por chunk ante fallos transitorios de claude -p (exit 1, blips)
+CHUNK_SIZE = 50          # candidates per claude -p call (avoids giant prompts / timeout)
+_CLASSIFY_CONCURRENCY = 8  # parallel claude -p calls (I/O-bound: subprocess)
+_CLASSIFY_TIMEOUT = 600  # seconds per chunk
+_CLASSIFY_ATTEMPTS = 3   # retries per chunk on transient claude -p failures (exit 1, blips)
 
 
 class ClassifierError(Exception):
@@ -84,7 +84,7 @@ def _rows_to_verdicts(rows: list[dict]) -> list["Verdict"]:
             continue
         kind = r.get("kind", "uncertain")
         status = _STATUS.get(kind)
-        if status is None:  # 'noise' → descartar
+        if status is None:  # 'noise' → discard
             continue
         urgency = (r.get("urgency") or "none").lower()
         if urgency not in ("none", "low", "medium", "high"):
@@ -158,15 +158,15 @@ def _classify_chunk(
             raw = run(args, strip_anthropic_key=True, timeout=_CLASSIFY_TIMEOUT)
             envelope = json.loads(raw)
             if envelope.get("is_error"):
-                raise ClassifierError(f"claude -p falló: {envelope.get('result')!r}")
+                raise ClassifierError(f"claude -p failed: {envelope.get('result')!r}")
             rows = parse_result(envelope["result"])
             break
         except ClassifierError:
-            raise                    # error real (p.ej. crédito) → no enmascarar ni reintentar
-        except Exception as e:       # call transitorio (exit 1) o result vacío/no-JSON → reintentar
+            raise                    # real error (e.g. credit) → don't mask or retry
+        except Exception as e:       # transient call (exit 1) or empty/non-JSON result → retry
             last_err = e
     else:
-        # agotó los reintentos con output inválido → saltear este chunk, no abortar la corrida
+        # exhausted retries with invalid output → skip this chunk, don't abort the run
         print(f"clasificador: chunk salteado tras {_CLASSIFY_ATTEMPTS} intentos: {last_err}",
               file=sys.stderr)
         return []

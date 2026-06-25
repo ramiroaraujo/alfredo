@@ -1,4 +1,4 @@
-"""Capa de acceso a SQLite (source of truth)."""
+"""SQLite access layer (source of truth)."""
 from __future__ import annotations
 
 import sqlite3
@@ -29,8 +29,8 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 
 def _migrate(conn: sqlite3.Connection, columns) -> None:
-    """Agrega columnas nuevas a items si faltan (idempotente, para DBs viejas).
-    No commitea: init_db es dueño del commit."""
+    """Add new columns to items if missing (idempotent, for old DBs).
+    Doesn't commit: init_db owns the commit."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
     for name, decl in columns:
         if name not in cols:
@@ -52,7 +52,7 @@ def upsert_channel(conn, *, kind: str, ext_id: str, name: str, tier: str) -> int
         )
         conn.commit()
         return int(cur.lastrowid)
-    # Actualiza nombre/updated_at pero NO pisa el tier ya decidido.
+    # Update name/updated_at but do NOT overwrite the tier already decided.
     conn.execute(
         "UPDATE channels SET name=?, updated_at=datetime('now') WHERE id=?",
         (name, existing["id"]),

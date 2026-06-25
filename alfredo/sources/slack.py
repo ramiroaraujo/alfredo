@@ -73,7 +73,7 @@ def discover_slack_conversations(conn, *, token, http=_http) -> list[str]:
     data = slack_call("conversations.list", {"types": "im,mpim", "limit": 1000},
                       token=token, http=http)
     cache: dict = {}
-    nuevos: list[str] = []
+    new_ext_ids: list[str] = []
     for c in data.get("channels") or []:
         ext_id = c["id"]
         if db.get_channel_by_ext(conn, ext_id) is not None:
@@ -83,8 +83,8 @@ def discover_slack_conversations(conn, *, token, http=_http) -> list[str]:
         else:
             name = c.get("name") or ext_id
         db.upsert_channel(conn, kind="slack", ext_id=ext_id, name=name, tier="watch")
-        nuevos.append(ext_id)
-    return nuevos
+        new_ext_ids.append(ext_id)
+    return new_ext_ids
 
 
 def collect_slack_history(ext_id: str, name: str, *, token, http=_http,
@@ -110,8 +110,8 @@ def collect_slack_history(ext_id: str, name: str, *, token, http=_http,
 
 
 def _search_all_pages(query: str, *, token, http=_http, max_pages: int = _SEARCH_MAX_PAGES) -> list[dict]:
-    """search.messages paginado: junta matches de todas las páginas (acotado a max_pages).
-    Tolera respuestas sin messages.paging (las trata como página única)."""
+    """Paginated search.messages: gathers matches from all pages (bounded by max_pages).
+    Tolerates responses without messages.paging (treats them as a single page)."""
     out: list[dict] = []
     page = 1
     while page <= max_pages:
@@ -125,7 +125,7 @@ def _search_all_pages(query: str, *, token, http=_http, max_pages: int = _SEARCH
             break
         page += 1
     else:
-        print(f"slack search: '{query[:40]}' truncado en {max_pages} páginas", file=sys.stderr)
+        print(f"slack search: '{query[:40]}' truncated at {max_pages} pages", file=sys.stderr)
     return out
 
 
@@ -152,7 +152,7 @@ def collect_slack_mentions(*, user_id: str, token, http=_http,
 
 def search_sent_messages(*, user_id: str, token, http=_http,
                          after_date: str | None) -> list[dict]:
-    """Mensajes propios recientes de Ramiro (para detectar asks sin responder)."""
+    """Ramiro's recent own messages (to detect unanswered asks)."""
     query = f"from:<@{user_id}>"
     if after_date:
         query += f" after:{after_date}"
@@ -160,21 +160,21 @@ def search_sent_messages(*, user_id: str, token, http=_http,
 
 
 def fetch_conversation_tail(channel: str, ask_ts: str, *, token, http=_http) -> list[dict]:
-    """Lo que vino DESPUÉS del ask de Ramiro: respuestas de hilo (si arrancó un thread)
-    + mensajes top-level posteriores. Excluye su propio ask y subtypes; dedup por ts; oldest-first."""
+    """What came AFTER Ramiro's ask: thread replies (if a thread was started)
+    + subsequent top-level messages. Excludes his own ask and subtypes; dedup by ts; oldest-first."""
     seen, tail = set(), []
     try:
         replies = slack_call("conversations.replies", {"channel": channel, "ts": ask_ts,
                              "limit": 200}, token=token, http=http).get("messages") or []
     except SlackError:
-        replies = []                       # mensaje sin hilo → thread_not_found, etc.
+        replies = []                       # message without a thread → thread_not_found, etc.
     for m in replies:
         ts = m.get("ts")
         if ts and ts != ask_ts and not m.get("subtype") and ts not in seen:
             seen.add(ts); tail.append(m)
     hist = slack_call("conversations.history", {"channel": channel, "oldest": ask_ts,
                       "limit": 200}, token=token, http=http).get("messages") or []
-    for m in reversed(hist):               # history es newest-first
+    for m in reversed(hist):               # history is newest-first
         ts = m.get("ts")
         if ts and ts != ask_ts and not m.get("subtype") and ts not in seen:
             seen.add(ts); tail.append(m)
@@ -182,20 +182,20 @@ def fetch_conversation_tail(channel: str, ask_ts: str, *, token, http=_http) -> 
 
 
 def get_permalink(channel: str, message_ts: str, *, token, http=_http) -> str:
-    """Deep link clickeable al mensaje exacto (chat.getPermalink)."""
+    """Clickable deep link to the exact message (chat.getPermalink)."""
     data = slack_call("chat.getPermalink", {"channel": channel, "message_ts": message_ts},
                       token=token, http=http)
     return data["permalink"]
 
 
 def resolve_self_dm(*, user_id: str, token, http=_http) -> str:
-    """Channel id de la DM con uno mismo ('mensajes para mí') vía conversations.open."""
+    """Channel id of the DM with oneself ('messages to me') via conversations.open."""
     data = slack_call("conversations.open", {"users": user_id}, token=token, http=http)
     return data["channel"]["id"]
 
 
 def post_message(channel: str, text: str, *, token, http=_http) -> str:
-    """Postea un mensaje (chat.postMessage) y devuelve su ts. Sin unfurl para mensajes compactos."""
+    """Posts a message (chat.postMessage) and returns its ts. No unfurl for compact messages."""
     data = slack_call("chat.postMessage",
                       {"channel": channel, "text": text,
                        "unfurl_links": "false", "unfurl_media": "false"},
@@ -204,13 +204,13 @@ def post_message(channel: str, text: str, *, token, http=_http) -> str:
 
 
 def get_reactions(channel: str, ts: str, *, token, http=_http) -> list[dict]:
-    """Reacciones de un mensaje (reactions.get). [] si no tiene ninguna."""
+    """Reactions of a message (reactions.get). [] if it has none."""
     data = slack_call("reactions.get", {"channel": channel, "timestamp": ts, "full": "true"},
                       token=token, http=http)
     return (data.get("message") or {}).get("reactions") or []
 
 
 def update_message(channel: str, ts: str, text: str, *, token, http=_http) -> None:
-    """Edita un mensaje propio (chat.update) — usado para tachar items cerrados."""
+    """Edits one's own message (chat.update) — used to strike through closed items."""
     slack_call("chat.update", {"channel": channel, "ts": ts, "text": text},
                token=token, http=http)

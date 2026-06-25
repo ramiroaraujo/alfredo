@@ -1,4 +1,4 @@
-"""Sincronización con Google Calendar (eventos), espejo de reminders_sync."""
+"""Sync with Google Calendar (events), mirror of reminders_sync."""
 from __future__ import annotations
 
 import json
@@ -52,7 +52,7 @@ def sync(conn, *, run: Runner = run_cmd, now=None) -> dict:
     cal = ensure_calendar(run=run)
     created = updated = deleted = 0
 
-    # Borrar eventos de items cancelados/mergeados.
+    # Delete events for cancelled/merged items.
     for row in conn.execute(
         "SELECT id, calendar_event_id FROM items "
         "WHERE calendar_event_id IS NOT NULL AND status IN ('dismissed','merged')"
@@ -63,7 +63,7 @@ def sync(conn, *, run: Runner = run_cmd, now=None) -> dict:
         store.set_calendar_event_id(conn, row["id"], None)
         deleted += 1
 
-    # Push/update: eventos open, futuros, sin sincronizar.
+    # Push/update: open, future, unsynced events.
     for row in conn.execute(
         "SELECT id, title, detail, due_date, due_time, location, calendar_event_id "
         "FROM items WHERE is_event=1 AND status='open' AND due_date >= ? "

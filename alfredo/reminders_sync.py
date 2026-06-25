@@ -1,4 +1,4 @@
-"""Orquestador de sincronización con Mac Reminders (two-way)."""
+"""Sync orchestrator with Mac Reminders (two-way)."""
 from __future__ import annotations
 
 import re
@@ -15,20 +15,20 @@ _BA_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 
 
 def _local_hhmm(source_ts) -> str | None:
-    """RFC3339 UTC → 'dd/mm HH:MM' en hora de Buenos Aires. None si falta/no parsea."""
+    """RFC3339 UTC → 'dd/mm HH:MM' in Buenos Aires time. None if missing/unparseable."""
     if not source_ts:
         return None
     try:
         dt = datetime.fromisoformat(source_ts)
     except (TypeError, ValueError):
         return None
-    if dt.tzinfo is None:        # date-only/naive (ej. ts de email) → no inventar hora local
+    if dt.tzinfo is None:        # date-only/naive (e.g. email ts) → don't invent a local time
         return None
     return dt.astimezone(_BA_TZ).strftime("%d/%m %H:%M")
 
 
 def _gmail_url(source_ref) -> str | None:
-    """Link de Gmail al mensaje exacto (búsqueda por Message-ID). None si no parece Message-ID."""
+    """Gmail link to the exact message (search by Message-ID). None if it doesn't look like a Message-ID."""
     if not source_ref or "@" not in source_ref:
         return None
     n = config.gmail_account_index()
@@ -57,7 +57,7 @@ def sync(conn, *, run: Runner = run_cmd) -> dict:
     reminders.ensure_list(run=run)
 
     by_item: dict[int, dict] = {}
-    marker_ids: dict[int, list[str]] = {}   # item_id → todos los external_id con su marcador
+    marker_ids: dict[int, list[str]] = {}   # item_id → all external_id with its marker
     for r in reminders.list_reminders(run=run):
         m = _MARKER.search(r["notes"])
         if m:
@@ -68,7 +68,7 @@ def sync(conn, *, run: Runner = run_cmd) -> dict:
 
     pushed = done = dismissed = 0
 
-    # Reconcile (reverse): items pusheados que siguen open en Alfredo.
+    # Reconcile (reverse): pushed items still open in Alfredo.
     for row in conn.execute(
         "SELECT id, reminder_id FROM items "
         "WHERE reminder_synced_at IS NOT NULL AND status='open'"
@@ -83,7 +83,7 @@ def sync(conn, *, run: Runner = run_cmd) -> dict:
         elif not row["reminder_id"] and rem["external_id"]:
             store.set_reminder_id(conn, row["id"], rem["external_id"])
 
-    # Forward de acciones por CLI: items done/dismissed/merged cuyo reminder sigue vivo.
+    # Forward of CLI actions: done/dismissed/merged items whose reminder is still alive.
     for row in conn.execute(
         "SELECT id, status FROM items "
         "WHERE status IN ('done','dismissed','merged')"
@@ -96,10 +96,10 @@ def sync(conn, *, run: Runner = run_cmd) -> dict:
         elif row["status"] in ("dismissed", "merged"):
             reminders.delete_reminder(rem["external_id"], run=run)
 
-    # Push (forward): acciones open sin sincronizar. Antes de recrear se borran TODOS
-    # los reminders vivos con el marcador del item (no solo el reminder_id guardado):
-    # cubre el reminder viejo de un update y cualquier huérfano de ciclos previos donde
-    # reminder_id quedó NULL en la ventana entre push y reconcile → evita duplicados.
+    # Push (forward): unsynced open actions. Before recreating, ALL live reminders
+    # carrying the item's marker are deleted (not just the saved reminder_id):
+    # this covers the old reminder from an update and any orphan from previous cycles where
+    # reminder_id ended up NULL in the window between push and reconcile → avoids duplicates.
     for row in conn.execute(
         "SELECT i.id, i.title, i.detail, i.due_date, i.due_time, i.urgency, "
         "       i.reminder_id, i.source_ref, i.source_ts, "

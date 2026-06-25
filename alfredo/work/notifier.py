@@ -1,5 +1,5 @@
-"""Work notifier: postea items abiertos a la self-DM de Slack y reconcilia por reacción.
-✅ (white_check_mark) → done; ❌ (x) → dismissed. Sin servidor: lee reactions.get en cada corrida."""
+"""Work notifier: posts open items to the Slack self-DM and reconciles via reactions.
+✅ (white_check_mark) → done; ❌ (x) → dismissed. Serverless: reads reactions.get on each run."""
 from __future__ import annotations
 
 import os
@@ -21,7 +21,7 @@ _BA_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 
 
 def _local_hhmm(source_ts) -> str | None:
-    """RFC3339 con tz → 'dd/mm HH:MM' en hora de Buenos Aires. None si naive/ausente."""
+    """RFC3339 with tz → 'dd/mm HH:MM' in Buenos Aires time. None if naive/absent."""
     if not source_ts:
         return None
     try:
@@ -47,7 +47,7 @@ def _build_text(row, *, permalink) -> str:
 
 
 def _ensure_permalink(conn, row, *, token, http) -> str | None:
-    """ext_url si existe (followup); si no, lo construye desde source_ref ('chan:ts') y lo cachea."""
+    """ext_url if it exists (followup); otherwise builds it from source_ref ('chan:ts') and caches it."""
     if row["ext_url"]:
         return row["ext_url"]
     ref = row["source_ref"] or ""
@@ -68,7 +68,7 @@ def reconcile_reactions(conn, *, token, http, self_id) -> tuple[int, int]:
         try:
             reactions = slack.get_reactions(row["dm_channel"], row["dm_ts"], token=token, http=http)
         except slack.SlackError as e:
-            print(f"notifier: reactions.get falló item #{row['id']}: {e}", file=sys.stderr)
+            print(f"notifier: reactions.get failed item #{row['id']}: {e}", file=sys.stderr)
             continue
         names = {r.get("name") for r in reactions if self_id in (r.get("users") or [])}
         if WHITE_CHECK in names:
@@ -86,7 +86,7 @@ def annotate_closed(conn, *, token, http) -> int:
             slack.update_message(row["dm_channel"], row["dm_ts"], f"{mark} ~{row['title']}~",
                                  token=token, http=http)
         except slack.SlackError as e:
-            print(f"notifier: chat.update falló item #{row['id']}: {e}", file=sys.stderr)
+            print(f"notifier: chat.update failed item #{row['id']}: {e}", file=sys.stderr)
             continue
         store.mark_dm_closed(conn, row["id"])
         n += 1
@@ -100,7 +100,7 @@ def post_new(conn, dm, *, token, http, self_id) -> int:
         try:
             ts = slack.post_message(dm, _build_text(row, permalink=permalink), token=token, http=http)
         except slack.SlackError as e:
-            print(f"notifier: chat.postMessage falló item #{row['id']}: {e}", file=sys.stderr)
+            print(f"notifier: chat.postMessage failed item #{row['id']}: {e}", file=sys.stderr)
             continue
         store.mark_dm_posted(conn, row["id"], channel=dm, ts=ts)
         n += 1
@@ -116,6 +116,6 @@ def notify_work(conn, *, token=None, http=slack._http) -> dict:
     try:
         dm = slack.resolve_self_dm(user_id=self_id, token=token, http=http)
         posted = post_new(conn, dm, token=token, http=http, self_id=self_id)
-    except slack.SlackError as e:   # no pude resolver/postear → reconcile/annotate ya quedaron firmes
-        print(f"notifier: posting omitido ({e})", file=sys.stderr)
+    except slack.SlackError as e:   # couldn't resolve/post → reconcile/annotate already stood firm
+        print(f"notifier: posting skipped ({e})", file=sys.stderr)
     return {"posted": posted, "done": done, "dismissed": dismissed, "annotated": annotated}

@@ -1,12 +1,12 @@
-"""Wrapper de subprocess: única puerta a las CLIs externas."""
+"""Subprocess wrapper: the single gateway to the external CLIs."""
 from __future__ import annotations
 
 import os
 import subprocess
 import time
 
-# wacli serializa el acceso a su store; si otra instancia (p.ej. otra sesión) lo tiene
-# tomado, sale con este error. Reintentamos en vez de abortar la corrida.
+# wacli serializes access to its store; if another instance (e.g. another session) holds
+# it, it exits with this error. We retry instead of aborting the run.
 _WACLI_LOCK_MARKERS = ("store is locked", "store locked")
 
 
@@ -15,7 +15,7 @@ class ShellError(Exception):
         self.args_list = args_list
         self.returncode = returncode
         self.stderr = stderr
-        super().__init__(f"{args_list[0]} salió con {returncode}: {stderr.strip()[:300]}")
+        super().__init__(f"{args_list[0]} exited with {returncode}: {stderr.strip()[:300]}")
 
 
 def run_cmd(
@@ -25,7 +25,7 @@ def run_cmd(
     input_text: str | None = None,
     timeout: int = 300,
 ) -> str:
-    """Corre `args`, devuelve stdout. Levanta ShellError si returncode != 0."""
+    """Run `args`, return stdout. Raises ShellError if returncode != 0."""
     env = os.environ.copy()
     if strip_anthropic_key:
         env.pop("ANTHROPIC_API_KEY", None)
@@ -44,8 +44,8 @@ def run_cmd(
 
 def run_wacli(args, *, run=run_cmd, attempts: int = 6, base_delay: float = 1.0,
               _sleep=time.sleep, **kw) -> str:
-    """Corre un comando wacli reintentando ante 'store locked' (otra instancia de wacli
-    corriendo en paralelo). Backoff lineal. Cualquier otro error se propaga sin reintentar."""
+    """Run a wacli command, retrying on 'store locked' (another wacli instance
+    running in parallel). Linear backoff. Any other error propagates without retrying."""
     last: ShellError | None = None
     for i in range(attempts):
         try:

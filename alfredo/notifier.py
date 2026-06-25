@@ -1,4 +1,4 @@
-"""Notifier: 1 nota a la nota personal de WhatsApp por corrida."""
+"""Notifier: 1 note to the personal WhatsApp note per run."""
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -36,16 +36,16 @@ def build_digest(conn, *, today: str, new_by_kind=None) -> str | None:
 
     parts = []
     if new_total:
-        desglose = ", ".join(
+        breakdown = ", ".join(
             f"{nb[k]} {_KIND_LABEL.get(k, k)}"
             for k in ("action", "notice", "uncertain") if nb.get(k)
         )
-        parts.append(f"🆕 {new_total} nuevos: {desglose}")
+        parts.append(f"🆕 {new_total} nuevos: {breakdown}")
     if review:
         parts.append(f"{review} para revisar")
     if due_rows:
-        ejemplo = due_rows[0]["title"]
-        parts.append(f"{len(due_rows)} vence pronto ({ejemplo})")
+        example = due_rows[0]["title"]
+        parts.append(f"{len(due_rows)} vence pronto ({example})")
     return "📋 " + " · ".join(parts)
 
 

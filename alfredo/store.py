@@ -1,4 +1,4 @@
-"""Escritura del source of truth: items, watermarks, decisions."""
+"""Writes to the source of truth: items, watermarks, decisions."""
 from __future__ import annotations
 
 from alfredo import db
@@ -20,7 +20,7 @@ def apply_verdicts(conn, cands: list[Candidate], verdicts: list[Verdict]) -> dic
         channel = db.get_channel_by_ext(conn, cand.channel_ext_id)
         if channel is None:
             continue
-        if cand.sender == SELF_SENDER:   # nunca crear un item de un mensaje propio (contexto de ack)
+        if cand.sender == SELF_SENDER:   # never create an item from an own message (ack context)
             continue
         cur = conn.execute(
             """INSERT INTO items
@@ -81,9 +81,9 @@ def _ensure_followups_channel(conn) -> int:
 
 
 def upsert_followups(conn, units, verdicts) -> dict:
-    """Crea/actualiza un item 'followup' abierto por conversación en awaiting.
-    Path separado de apply_verdicts: NO pasa por el guard SELF_SENDER (a propósito
-    crea items desde los propios mensajes de Ramiro). ext_url = permalink clickeable."""
+    """Create/update an open 'followup' item per conversation in awaiting.
+    Separate path from apply_verdicts: it does NOT go through the SELF_SENDER guard
+    (it deliberately creates items from Ramiro's own messages). ext_url = clickable permalink."""
     by_key = {u.conv_key: u for u in units}
     chan_id = _ensure_followups_channel(conn)
     upserted = 0
@@ -114,8 +114,8 @@ def upsert_followups(conn, units, verdicts) -> dict:
 
 
 def reconcile_followups(conn, awaiting_keys: set) -> int:
-    """Items followup abiertos cuya conversación ya no está en awaiting → done
-    (el otro respondió o el ask se cayó). Patrón reconcile estilo ClickUp."""
+    """Open followup items whose conversation is no longer in awaiting → done
+    (the other party replied or the ask was dropped). ClickUp-style reconcile pattern."""
     chan = db.get_channel_by_ext(conn, slack.FOLLOWUPS_EXT_ID)
     if chan is None:
         return 0
@@ -145,9 +145,9 @@ def set_reminder_id(conn, item_id: int, reminder_id: str) -> None:
 
 def update_item_fields(conn, item_id: int, *, title, detail, due_date,
                        due_time, urgency) -> None:
-    """Actualiza campos de un item y dispara re-sync del reminder: pone
-    reminder_synced_at=NULL conservando reminder_id, para que reminders_sync
-    borre el reminder viejo y lo recree (reminders-cli no edita prioridad/fecha)."""
+    """Update an item's fields and trigger a reminder re-sync: sets
+    reminder_synced_at=NULL while keeping reminder_id, so that reminders_sync
+    deletes the old reminder and recreates it (reminders-cli can't edit priority/date)."""
     conn.execute(
         "UPDATE items SET title=?, detail=?, due_date=?, due_time=?, urgency=?, "
         "reminder_synced_at=NULL, updated_at=datetime('now') WHERE id=?",
@@ -157,7 +157,7 @@ def update_item_fields(conn, item_id: int, *, title, detail, due_date,
 
 
 def mark_merged(conn, item_id: int, into_id: int) -> None:
-    """Marca un item como absorbido en otro (status 'merged' + decisión auditable)."""
+    """Mark an item as absorbed into another (status 'merged' + auditable decision)."""
     conn.execute(
         "UPDATE items SET status='merged', updated_at=datetime('now') WHERE id=?",
         (item_id,),
@@ -176,7 +176,7 @@ def set_source_ts(conn, item_id: int, source_ts: str) -> None:
 
 
 def mark_for_resync(conn, item_id: int) -> None:
-    """Fuerza re-sync del reminder (synced_at=NULL) manteniendo reminder_id (delete+recreate)."""
+    """Force a reminder re-sync (synced_at=NULL) while keeping reminder_id (delete+recreate)."""
     conn.execute(
         "UPDATE items SET reminder_synced_at=NULL, updated_at=datetime('now') WHERE id=?",
         (item_id,),
@@ -218,7 +218,7 @@ def set_ext_url(conn, item_id: int, url: str) -> None:
 
 
 def items_to_post(conn):
-    """Items abiertos aún no posteados a la self-DM (action/followup/uncertain)."""
+    """Open items not yet posted to the self-DM (action/followup/uncertain)."""
     return conn.execute(
         "SELECT i.id, i.kind, i.title, i.detail, i.source_ref, i.source_ts, i.ext_url, "
         "       c.name AS channel "
@@ -229,14 +229,14 @@ def items_to_post(conn):
 
 
 def items_awaiting_reaction(conn):
-    """Items abiertos ya posteados: candidatos a reconciliar por reacción."""
+    """Open items already posted: candidates to reconcile by reaction."""
     return conn.execute(
         "SELECT id, dm_channel, dm_ts FROM items "
         "WHERE status='open' AND dm_ts IS NOT NULL").fetchall()
 
 
 def items_to_annotate_closed(conn):
-    """Items cerrados por CLI/reacción cuyo mensaje aún no fue tachado."""
+    """Items closed via CLI/reaction whose message hasn't been struck through yet."""
     return conn.execute(
         "SELECT id, status, title, dm_channel, dm_ts FROM items "
         "WHERE status IN ('done','dismissed','merged') "
@@ -244,8 +244,8 @@ def items_to_annotate_closed(conn):
 
 
 def reconcile_answered(conn, resolved_item_ids) -> int:
-    """Cierra (done) los items abiertos que el classifier juzgó ya respondidos por Ramiro.
-    Defensivo: solo toca los que siguen 'open'. Espeja reconcile_followups."""
+    """Close (done) the open items the classifier judged already answered by Ramiro.
+    Defensive: only touches those still 'open'. Mirrors reconcile_followups."""
     closed = 0
     for iid in resolved_item_ids:
         row = conn.execute("SELECT status FROM items WHERE id=?", (iid,)).fetchone()

@@ -29,7 +29,7 @@ def run_work_pipeline(conn, *, token=None, http=slack._http, run=None, now=None,
     try:
         result = deduper.resolve(conn, cands, verdicts, run=run)
     except Exception as e:   # dedup down → insert without dedup, never crash the run
-        print(f"deduper falló, insertando sin dedup: {e}", file=sys.stderr)
+        print(f"deduper failed, inserting without dedup: {e}", file=sys.stderr)
         result = deduper.ResolveResult(new_items=verdicts, updates=[])
     res = store.apply_verdicts(conn, cands, result.new_items)
     for u in result.updates:
@@ -48,8 +48,8 @@ def run_work_pipeline(conn, *, token=None, http=slack._http, run=None, now=None,
         awaiting = {v.conv_key for v in fverdicts if v.awaiting}
         fopen = len(awaiting)
         fclosed = store.reconcile_followups(conn, awaiting)
-    except Exception as e:   # follow-up pass nunca debe tirar abajo el render incoming
-        print(f"follow-up pass falló: {e}", file=sys.stderr)
+    except Exception as e:   # follow-up pass must never bring down the incoming render
+        print(f"follow-up pass failed: {e}", file=sys.stderr)
 
     # --- answered-action reconcile: incoming asks Ramiro has since answered → done ---
     answered_closed = 0
@@ -59,16 +59,16 @@ def run_work_pipeline(conn, *, token=None, http=slack._http, run=None, now=None,
                                                model=config.WORK_CLASSIFIER_MODEL)
         resolved = [v.item_id for v in averdicts if v.resolved]
         answered_closed = store.reconcile_answered(conn, resolved)
-    except Exception as e:   # un fallo de red/clasificador no debe tirar abajo la corrida
-        print(f"answered-action pass falló: {e}", file=sys.stderr)
+    except Exception as e:   # a network/classifier failure must not bring down the run
+        print(f"answered-action pass failed: {e}", file=sys.stderr)
 
-    # --- notifier pass: postea items a la self-DM y reconcilia reacciones ---
+    # --- notifier pass: posts items to the self-DM and reconciles reactions ---
     notify_res = {"posted": 0, "done": 0, "dismissed": 0, "annotated": 0}
     if notify:
         try:
             notify_res = work_notifier.notify_work(conn, token=token, http=http)
-        except Exception as e:   # un fallo de red no debe tirar abajo la corrida
-            print(f"notifier pass falló: {e}", file=sys.stderr)
+        except Exception as e:   # a network failure must not bring down the run
+            print(f"notifier pass failed: {e}", file=sys.stderr)
 
     return {"candidates": len(cands), "items": res["inserted"],
             "new_by_kind": res.get("new_by_kind"),

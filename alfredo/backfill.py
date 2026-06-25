@@ -1,4 +1,4 @@
-"""Backfill one-time de referencias rastreables (hora WhatsApp / link email) en reminders."""
+"""One-time backfill of traceable references (WhatsApp time / email link) in reminders."""
 from __future__ import annotations
 
 from alfredo import reminders_sync, store
@@ -8,11 +8,11 @@ from alfredo.sources.base import Runner
 
 
 def backfill_refs(conn, *, run: Runner = run_cmd) -> dict:
-    # Pass 1: reconcilia para rellenar reminder_id de los reminders ya pusheados
-    # (sin esto, forzar re-sync de un item con reminder_id NULL crearía un duplicado).
+    # Pass 1: reconcile to fill in reminder_id for already-pushed reminders
+    # (without this, forcing a re-sync of an item with reminder_id NULL would create a duplicate).
     reminders_sync.sync(conn, run=run)
 
-    # WhatsApp: recuperar el source_ts faltante de items abiertos vía wacli.
+    # WhatsApp: recover the missing source_ts of open items via wacli.
     filled = 0
     rows = conn.execute(
         "SELECT i.id, i.source_ref, c.ext_id FROM items i JOIN channels c ON c.id = i.channel_id "
@@ -27,7 +27,7 @@ def backfill_refs(conn, *, run: Runner = run_cmd) -> dict:
             store.set_source_ts(conn, row["id"], ts)
             filled += 1
 
-    # Forzar re-sync de los items con reminder vivo (reminder_id presente → delete+recreate).
+    # Force a re-sync of items with a live reminder (reminder_id present → delete+recreate).
     resynced = 0
     for row in conn.execute(
         "SELECT id FROM items WHERE status='open' AND kind='action' AND reminder_id IS NOT NULL"
@@ -35,6 +35,6 @@ def backfill_refs(conn, *, run: Runner = run_cmd) -> dict:
         store.mark_for_resync(conn, row["id"])
         resynced += 1
 
-    # Pass 2: re-pushea (borra el reminder viejo + recrea con notas enriquecidas).
+    # Pass 2: re-push (deletes the old reminder + recreates it with enriched notes).
     reminders_sync.sync(conn, run=run)
     return {"source_ts_filled": filled, "resynced": resynced}

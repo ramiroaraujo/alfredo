@@ -1,4 +1,4 @@
-"""Collector de Gmail personal vía gws-personal."""
+"""Personal Gmail collector via gws-personal."""
 from __future__ import annotations
 
 import json
@@ -14,9 +14,9 @@ def _domain(email: str) -> str:
 
 
 def _to_date(raw: str) -> str:
-    """Normaliza la fecha RFC2822 de Gmail ('Fri, 19 Jun 2026 ...') a 'YYYY-MM-DD'.
-    El watermark de email es de granularidad de día (Gmail `after:` es por día),
-    así que guardamos ts como fecha — coherente con lo que espera el collector."""
+    """Normalizes Gmail's RFC2822 date ('Fri, 19 Jun 2026 ...') to 'YYYY-MM-DD'.
+    The email watermark has day granularity (Gmail `after:` is per day),
+    so we store ts as a date — consistent with what the collector expects."""
     if not raw:
         return ""
     try:
@@ -39,7 +39,7 @@ def collect_gmail(
     listing = json.loads(run(list_args))
 
     out: list[Candidate] = []
-    for ref in (listing.get("messages") or []):  # gws puede devolver messages null
+    for ref in (listing.get("messages") or []):  # gws may return messages null
         read_args = [
             config.GWS_BIN, "gmail", "+read",
             "--id", ref["id"], "--headers", "--format", "json",

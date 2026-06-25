@@ -1,7 +1,7 @@
-"""Dedup semántico: colapsa múltiples mensajes sobre la misma acción en un solo item.
+"""Semantic dedup: collapses multiple messages about the same action into a single item.
 
-El juicio de equivalencia lo hace un LLM (claude -p headless, mismo patrón que el
-classifier: detrás del `run` inyectable, strip_anthropic_key, parseo de envelope)."""
+The equivalence judgment is made by an LLM (claude -p headless, same pattern as the
+classifier: behind the injectable `run`, strip_anthropic_key, envelope parsing)."""
 from __future__ import annotations
 
 import json
@@ -14,7 +14,7 @@ from alfredo.shell import run_cmd
 from alfredo.sources.base import Candidate, Runner
 
 _PROMPT = Path(__file__).parent / "deduper_prompt.md"
-_DEDUPE_TIMEOUT = 600  # segundos por llamada
+_DEDUPE_TIMEOUT = 600  # seconds per call
 
 
 class DeduperError(Exception):
@@ -49,7 +49,7 @@ def _format_entry(e: dict) -> str:
 
 
 def _cluster(entries: list[dict], *, run: Runner = run_cmd) -> list[dict]:
-    """Una llamada LLM de clustering semántico. Devuelve solo grupos de 2+ ids."""
+    """A single semantic-clustering LLM call. Returns only groups of 2+ ids."""
     if len(entries) < 2:
         return []
     prompt = _PROMPT.read_text().replace(
@@ -59,7 +59,7 @@ def _cluster(entries: list[dict], *, run: Runner = run_cmd) -> list[dict]:
     raw = run(args, strip_anthropic_key=True, timeout=_DEDUPE_TIMEOUT)
     envelope = json.loads(raw)
     if envelope.get("is_error"):
-        raise DeduperError(f"claude -p falló: {envelope.get('result')!r}")
+        raise DeduperError(f"claude -p failed: {envelope.get('result')!r}")
     groups = parse_result(envelope["result"])
     return [g for g in groups
             if isinstance(g, dict) and len(g.get("members", [])) >= 2]
@@ -88,7 +88,7 @@ def _group_fields(group: dict) -> dict:
 
 
 def _merged_verdict(rep: Verdict, f: dict) -> Verdict:
-    """Verdict consolidado para un cluster nuevo: rep con los mejores campos del grupo."""
+    """Consolidated verdict for a new cluster: rep with the group's best fields."""
     return replace(
         rep,
         title=f["title"] or rep.title,
@@ -100,7 +100,7 @@ def _merged_verdict(rep: Verdict, f: dict) -> Verdict:
 
 
 def _update_from(survivor, f: dict) -> Update:
-    """Update para un item existente que un mensaje nuevo refresca."""
+    """Update for an existing item that a new message refreshes."""
     return Update(
         item_id=survivor["id"],
         title=f["title"] or survivor["title"],
@@ -114,8 +114,8 @@ def _update_from(survivor, f: dict) -> Update:
 
 def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
             run: Runner = run_cmd) -> ResolveResult:
-    """Dedup por corrida. Agrupa acciones y eventos nuevos por canal y los clusteriza
-    contra los items open existentes del canal. El resto pasa derecho."""
+    """Per-run dedup. Groups new actions and events by channel and clusters them
+    against the channel's existing open items. The rest passes straight through."""
     ref_to_channel = {c.source_ref: c.channel_ext_id for c in cands}
     new_items: list[Verdict] = [v for v in verdicts if not (v.kind == "action" or v.is_event)]
     updates: list[Update] = []
@@ -126,7 +126,7 @@ def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
             continue
         ext = ref_to_channel.get(v.source_ref)
         if ext is None:
-            new_items.append(v)   # canal desconocido → pasa derecho
+            new_items.append(v)   # unknown channel → passes straight through
             continue
         by_channel.setdefault(ext, []).append(v)
 
@@ -162,7 +162,7 @@ def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
             m_new = [m for m in members if m in new_by_id]
             m_exist = [m for m in members if m in exist_by_id]
             if not m_new:
-                continue   # grupo solo-existentes → lo maneja dedupe_existing
+                continue   # existing-only group → handled by dedupe_existing
             f = _group_fields(g)
             if m_exist:
                 survivor = exist_by_id[m_exist[0]]
@@ -185,8 +185,8 @@ def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
 
 
 def dedupe_existing(conn, *, run: Runner = run_cmd) -> int:
-    """Limpieza retroactiva: clusteriza los items open/action existentes por canal.
-    Cada cluster de >1 colapsa en el de menor id (sobreviviente); el resto → 'merged'."""
+    """Retroactive cleanup: clusters the existing open/action items by channel.
+    Each cluster of >1 collapses into the lowest id (survivor); the rest → 'merged'."""
     merged = 0
     channel_ids = [r["channel_id"] for r in conn.execute(
         "SELECT DISTINCT channel_id FROM items WHERE status='open' AND (kind='action' OR is_event=1)"
@@ -207,7 +207,7 @@ def dedupe_existing(conn, *, run: Runner = run_cmd) -> int:
             members = [m for m in g.get("members", []) if m in by_id]
             if len(members) < 2:
                 continue
-            members.sort(key=lambda m: by_id[m]["id"])   # sobreviviente = más viejo
+            members.sort(key=lambda m: by_id[m]["id"])   # survivor = oldest
             survivor = by_id[members[0]]
             f = _group_fields(g)
             f["urgency"] = _max_urgency(

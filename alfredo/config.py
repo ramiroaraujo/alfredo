@@ -1,5 +1,5 @@
-"""Constantes y paths de Alfredo. Los datos familiares privados NO viven acá:
-están en ~/.alfredo/alfredo.local.toml (fuera del repo), cargado con load_local()."""
+"""Alfredo constants and paths. Private family data does NOT live here:
+it's in ~/.alfredo/alfredo.local.toml (outside the repo), loaded via load_local()."""
 from __future__ import annotations
 
 import os
@@ -9,7 +9,7 @@ from pathlib import Path
 ALFREDO_HOME = Path(os.environ.get("ALFREDO_HOME", Path.home() / ".alfredo"))
 DB_PATH = ALFREDO_HOME / "alfredo.db"
 
-# Binarios externos (overridables por env, útil en tests/CI).
+# External binaries (env-overridable, useful in tests/CI).
 WACLI_BIN = os.environ.get("ALFREDO_WACLI_BIN", "wacli")
 GWS_BIN = os.environ.get("ALFREDO_GWS_BIN", "gws-personal")
 CLAUDE_BIN = os.environ.get("ALFREDO_CLAUDE_BIN", "claude")
@@ -17,10 +17,10 @@ REMINDERS_BIN = os.environ.get("ALFREDO_REMINDERS_BIN", "reminders")
 
 # Classifier.
 CLASSIFIER_MODEL = "claude-sonnet-4-6"
-# Visión (leer adjuntos: PDFs/imágenes) — necesita modelo multimodal.
+# Vision (reading attachments: PDFs/images) — needs a multimodal model.
 VISION_MODEL = "claude-sonnet-4-6"
 
-# Seed inicial: barrer el último mes.
+# Initial seed: sweep the last month.
 SEED_DAYS = 30
 
 
@@ -30,7 +30,7 @@ def _local_config_path() -> Path:
 
 
 def load_local() -> dict:
-    """Carga el config local (PII). Devuelve {} si no existe."""
+    """Load the local config (PII). Returns {} if it doesn't exist."""
     path = _local_config_path()
     if not path.exists():
         return {}
@@ -38,32 +38,32 @@ def load_local() -> dict:
 
 
 def own_jid() -> str:
-    """JID propio para la nota personal ('message yourself')."""
+    """Own JID for the personal note ('message yourself')."""
     return load_local().get("own_jid", "")
 
 
 def family_map() -> str:
-    """Mapa familiar inyectado al classifier (a quién aplica cada cosa)."""
+    """Family map injected into the classifier (who each thing applies to)."""
     return load_local().get("family_map", "")
 
 
 def seed_channel_defs() -> list[dict]:
-    """Definiciones de canales seed (kind/ext_id/name/tier) del config local."""
+    """Seed channel definitions (kind/ext_id/name/tier) from the local config."""
     return load_local().get("channels", [])
 
 
 def gmail_account_index() -> str:
-    """Índice de cuenta de Gmail para las URLs de los reminders (.../mail/u/<n>/)."""
+    """Gmail account index for the reminder URLs (.../mail/u/<n>/)."""
     return str(load_local().get("gmail_account_index", "0"))
 
 
 def private_contacts() -> list[str]:
-    """Whitelist de nombres de contactos cuyos DMs privados se recolectan."""
+    """Whitelist of contact names whose private DMs are collected."""
     return load_local().get("private_contacts", [])
 
 
 def people_map() -> str:
-    """Mapa de relaciones (gente del colegio, etc.) inyectado al classifier."""
+    """Relationship map (school people, etc.) injected into the classifier."""
     return load_local().get("people_map", "")
 
 

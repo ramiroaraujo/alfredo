@@ -1,4 +1,4 @@
-"""Collector de WhatsApp vía wacli."""
+"""WhatsApp collector via wacli."""
 from __future__ import annotations
 
 import json
@@ -8,23 +8,23 @@ from alfredo.shell import run_cmd, run_wacli
 from alfredo.sources.base import Candidate, Runner, SELF_SENDER
 
 
-# wacli rellena Text/MediaCaption con estos placeholders cuando no hay caption real
-# (ej. notas de voz). No son contenido → se ignoran para no generar items basura.
+# wacli fills Text/MediaCaption with these placeholders when there's no real caption
+# (e.g. voice notes). They're not content → ignored so we don't generate junk items.
 _MEDIA_PLACEHOLDERS = {"[audio]", "[image]", "[video]", "[sticker]", "[gif]", "[document]"}
 
-# Adjuntos que vale la pena leer con visión. audio (transcripción), video y sticker
-# quedan afuera (sin valor de visión / otro problema).
+# Attachments worth reading with vision. audio (transcription), video and sticker
+# are left out (no vision value / other problem).
 _ENRICHABLE_MEDIA = {"document", "image"}
 
-# wacli renderiza esto cuando un mensaje no-media no tiene texto útil (reacciones,
-# replies vacíos, tipos no soportados). No es contenido → se saltea.
+# wacli renders this when a non-media message has no useful text (reactions,
+# empty replies, unsupported types). It's not content → skipped.
 _EMPTY_TEXT_PLACEHOLDERS = {"(message)"}
 
 
 def _media_text(m: dict) -> str:
-    """Texto útil de un mensaje con adjunto: '[adjunto: <nombre>] <caption>'.
-    El filename suele traer la data (fechas en invitaciones); el caption la completa.
-    Devuelve '' si no hay ni nombre ni caption (imagen pelada → queda para OCR)."""
+    """Useful text of a message with an attachment: '[adjunto: <name>] <caption>'.
+    The filename often carries the data (dates in invitations); the caption completes it.
+    Returns '' if there's neither name nor caption (bare image → left for OCR)."""
     caption = (m.get("MediaCaption") or m.get("Text") or "").strip()
     if caption.lower() in _MEDIA_PLACEHOLDERS:
         caption = ""
@@ -37,23 +37,23 @@ def _media_text(m: dict) -> str:
     return " ".join(bits).strip()
 
 
-_MAX_PAGES = 100   # tope de seguridad: limit * _MAX_PAGES mensajes por canal/corrida
+_MAX_PAGES = 100   # safety cap: limit * _MAX_PAGES messages per channel/run
 
 
 def _candidate_from_msg(m: dict, ext_id: str, name: str, is_dm: bool) -> Candidate | None:
-    """Convierte un mensaje crudo de wacli en Candidate, o None si se descarta
-    (revocado, propio en grupo, media no-visual, o texto vacío)."""
+    """Converts a raw wacli message into a Candidate, or None if discarded
+    (revoked, own message in a group, non-visual media, or empty text)."""
     if m.get("Revoked"):
         return None
     from_me = m.get("FromMe")
     if from_me and not is_dm:
-        return None   # en grupos ignoramos lo propio; en DMs lo usamos como contexto de ack
+        return None   # in groups we ignore our own; in DMs we use it as ack context
     media_type = m.get("MediaType")
     if media_type:
         if media_type not in _ENRICHABLE_MEDIA:
-            return None   # audio/video/sticker: sin valor de visión
-        # Adjunto a enriquecer: texto inicial '[adjunto: nombre] caption' (puede quedar
-        # vacío); el paso de enriquecimiento lo completa con visión.
+            return None   # audio/video/sticker: no vision value
+        # Attachment to enrich: initial text '[adjunto: name] caption' (may end up
+        # empty); the enrichment step completes it with vision.
         text = _media_text(m)
     else:
         media_type = None
@@ -76,9 +76,9 @@ def collect_whatsapp(
     run: Runner = run_cmd,
     limit: int = 200,
 ) -> list[Candidate]:
-    """Trae todos los mensajes nuevos del chat desde `after`, paginando: wacli corta
-    en `limit`, así que avanzamos --after hasta una página corta. Dedup por MsgID
-    (el borde se repite con --after inclusivo)."""
+    """Fetches all new messages from the chat since `after`, paginating: wacli caps
+    at `limit`, so we advance --after until a short page. Dedup by MsgID
+    (the boundary repeats with inclusive --after)."""
     is_dm = ext_id.endswith("@s.whatsapp.net")
     out: list[Candidate] = []
     seen: set[str] = set()
@@ -89,7 +89,7 @@ def collect_whatsapp(
         if cursor:
             args += ["--after", cursor]
         payload = json.loads(run_wacli(args, run=run))
-        # wacli puede devolver data o messages como null (canal sin mensajes en la ventana).
+        # wacli may return data or messages as null (channel with no messages in the window).
         messages = (payload.get("data") or {}).get("messages") or []
         if not messages:
             break
@@ -104,16 +104,16 @@ def collect_whatsapp(
             cand = _candidate_from_msg(m, ext_id, name, is_dm)
             if cand is not None:
                 out.append(cand)
-        if len(messages) < limit:   # última página
+        if len(messages) < limit:   # last page
             break
-        if new_in_page == 0:        # página llena pero sin mensajes nuevos → no avanzar (anti-loop)
+        if new_in_page == 0:        # full page but no new messages → don't advance (anti-loop)
             break
         cursor = last_ts
     return out
 
 
 def fetch_message_ts(chat: str, msg_id: str, *, run: Runner = run_cmd) -> str | None:
-    """Trae el Timestamp (RFC3339) de un mensaje por chat+MsgID vía wacli. None si no está."""
+    """Fetches the Timestamp (RFC3339) of a message by chat+MsgID via wacli. None if not found."""
     args = [config.WACLI_BIN, "messages", "show",
             "--chat", chat, "--id", msg_id, "--json"]
     payload = json.loads(run_wacli(args, run=run))

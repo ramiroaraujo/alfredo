@@ -1,4 +1,4 @@
-"""Orquestador de colección: lee solo lo nuevo desde watermarks."""
+"""Collection orchestrator: reads only what's new since the watermarks."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -42,9 +42,9 @@ def collect_new(
                 email_after_dates.append(seed_floor.strftime("%Y-%m-%d"))
 
     if email_domains:
-        # Gmail se consulta global; usamos el after más viejo y filtramos por dominio conocido.
-        # oldest es 'YYYY-MM-DD' (watermark de email o seed_floor); [:10] es defensivo
-        # por si alguna vez llega un timestamp más largo → siempre toma la fecha.
+        # Gmail is queried globally; we use the oldest after and filter by known domain.
+        # oldest is 'YYYY-MM-DD' (email watermark or seed_floor); [:10] is defensive
+        # in case a longer timestamp ever arrives → always takes the date.
         oldest = min(email_after_dates)
         after_q = oldest[:10].replace("-", "/")  # 'YYYY/MM/DD'
         for c in collect_gmail(after_date=after_q, run=run):

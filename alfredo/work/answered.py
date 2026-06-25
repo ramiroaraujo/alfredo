@@ -22,7 +22,7 @@ class AnsweredUnit:
     channel_id: str   # real Slack conversation id (from source_ref)
     ask_ts: str       # epoch ts of the incoming ask
     ask_text: str
-    transcript: str   # "Them: <ask>\nRamiro (vos): <reply>\n..."
+    transcript: str   # "Them: <ask>\nRamiro (you): <reply>\n..."
 
 
 def collect_answered_candidates(conn, *, token: str | None = None,

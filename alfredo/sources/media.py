@@ -1,8 +1,8 @@
-"""Enriquecimiento de adjuntos: baja el media con wacli y lo lee con claude (visión).
+"""Attachment enrichment: download the media with wacli and read it with claude (vision).
 
-El collector marca los candidatos con `media_type`; acá los bajamos y los pasamos a
-una llamada multimodal `claude -p --allowedTools Read` (sin API key, igual que el
-classifier) para extraer su contenido como texto. Lo que no aporta nada se descarta.
+The collector marks candidates with `media_type`; here we download them and pass them to
+a multimodal `claude -p --allowedTools Read` call (no API key, same as the
+classifier) to extract their content as text. Anything that adds nothing is discarded.
 """
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ from alfredo import config
 from alfredo.shell import ShellError, run_cmd, run_wacli
 from alfredo.sources.base import Candidate, Runner
 
-_VISION_TIMEOUT = 180        # segundos por adjunto
-_VISION_CONCURRENCY = 6      # descargas+lecturas en paralelo (I/O-bound: subprocess)
-_NOTHING = "NADA"            # respuesta acordada cuando el adjunto no aporta nada
+_VISION_TIMEOUT = 180        # seconds per attachment
+_VISION_CONCURRENCY = 6      # parallel downloads+reads (I/O-bound: subprocess)
+_NOTHING = "NADA"            # agreed-upon response when the attachment adds nothing
 
 _VISION_PROMPT = (
     "Leé el archivo {path} (es un adjunto de un grupo de WhatsApp de colegio: puede ser "
@@ -27,13 +27,13 @@ _VISION_PROMPT = (
 
 def describe_media(chat: str, msg_id: str, *, run: Runner = run_cmd,
                    model: str | None = None) -> str | None:
-    """Baja el adjunto y lo lee con claude. Devuelve un resumen de texto, o None si la
-    descarga falla, claude falla, o el contenido no aporta nada."""
+    """Downloads the attachment and reads it with claude. Returns a text summary, or None if the
+    download fails, claude fails, or the content adds nothing."""
     try:
         dl = json.loads(run_wacli([config.WACLI_BIN, "media", "download",
                                    "--chat", chat, "--id", msg_id, "--json"], run=run))
     except (ShellError, ValueError):
-        return None   # media expirado (HTTP 410) / no descargable → saltear, no abortar
+        return None   # expired media (HTTP 410) / not downloadable → skip, don't abort
     if not dl.get("success"):
         return None
     path = (dl.get("data") or {}).get("path")
@@ -46,12 +46,12 @@ def describe_media(chat: str, msg_id: str, *, run: Runner = run_cmd,
     try:
         envelope = json.loads(run(args, strip_anthropic_key=True, timeout=_VISION_TIMEOUT))
     except Exception:
-        return None   # blip transitorio de claude -p → degradar a skip, no abortar
+        return None   # transient blip from claude -p → degrade to skip, don't abort
     if envelope.get("is_error"):
         return None
 
     result = (envelope.get("result") or "").strip()
-    if result.startswith("```"):           # claude a veces envuelve en fences
+    if result.startswith("```"):           # claude sometimes wraps in fences
         result = result.strip("`").strip()
     if not result or result.upper() == _NOTHING:
         return None
@@ -60,9 +60,9 @@ def describe_media(chat: str, msg_id: str, *, run: Runner = run_cmd,
 
 def enrich(cands: list[Candidate], *, run: Runner = run_cmd,
            model: str | None = None) -> list[Candidate]:
-    """Reemplaza el texto de los candidatos con media por su descripción de visión.
-    Los de texto pasan intactos; los de media sin contenido útil se descartan.
-    Mantiene el orden."""
+    """Replaces the text of media candidates with their vision description.
+    Text candidates pass through intact; media candidates without useful content are discarded.
+    Preserves order."""
     media_idx = [i for i, c in enumerate(cands) if c.media_type]
     if not media_idx:
         return list(cands)
@@ -81,7 +81,7 @@ def enrich(cands: list[Candidate], *, run: Runner = run_cmd,
             continue
         desc = descs.get(i)
         if not desc:
-            continue   # adjunto sin contenido útil → se descarta
+            continue   # attachment without useful content → discarded
         new_text = (c.text + "\n" + desc).strip() if c.text else desc
         out.append(c.with_text(new_text))
     return out

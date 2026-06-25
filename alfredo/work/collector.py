@@ -28,7 +28,7 @@ def collect_work(conn, *, token: str | None = None, http=slack._http,
         if ch["kind"] != "slack":
             continue
         if ch["ext_id"] == slack.FOLLOWUPS_EXT_ID:
-            continue   # canal sintético de seguimientos (v2-2): no es un canal Slack real
+            continue   # synthetic followups channel (v2-2): not a real Slack channel
         try:
             wm = db.get_watermark(conn, ch["ext_id"])
             use_wm = (not broad) and wm and wm["last_ts"]   # broad re-reads from the seed floor
@@ -49,9 +49,9 @@ def collect_work(conn, *, token: str | None = None, http=slack._http,
                 out += slack.collect_slack_history(ch["ext_id"], ch["name"], token=token, http=http,
                                                    oldest=oldest, self_user_id=user_id, names=names)
         except slack.SlackError as e:
-            # Un canal inaccesible (archivado, expulsado, usuario desactivado, DM de
-            # Slackbot → channel_not_found) no debe abortar todo el barrido.
-            print(f"work collector: canal {ch['name']} ({ch['ext_id']}) salteado: {e}",
+            # An inaccessible channel (archived, kicked out, deactivated user, Slackbot
+            # DM → channel_not_found) must not abort the whole sweep.
+            print(f"work collector: channel {ch['name']} ({ch['ext_id']}) skipped: {e}",
                   file=sys.stderr)
             continue
     return out

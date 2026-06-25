@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Cadencia de Alfredo: sync de WhatsApp y, al terminar, corrida del pipeline.
-# Lo invoca el LaunchAgent com.ramiroaraujo.wacli-sync a las 13:00 y 21:00.
+# Alfredo cadence: sync WhatsApp and, once done, run the pipeline.
+# Invoked by the LaunchAgent com.ramiroaraujo.wacli-sync at 13:00 and 21:00.
 set -uo pipefail
 
-# launchd arranca con un PATH mínimo. El pipeline llama por subprocess a
-# wacli/claude/reminders (/opt/homebrew/bin) y gws-personal (~/.local/bin),
-# así que hay que exponerlos explícitamente.
+# launchd starts with a minimal PATH. The pipeline shells out to
+# wacli/claude/reminders (/opt/homebrew/bin) and gws-personal (~/.local/bin),
+# so we must expose them explicitly.
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ALFREDO_DIR="/Users/ramiroaraujo/Development/alfredo"

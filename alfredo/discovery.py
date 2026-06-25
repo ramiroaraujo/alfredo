@@ -1,4 +1,4 @@
-"""Descubrimiento de canales nuevos (barrido → tier candidate)."""
+"""Discovery of new channels (sweep → candidate tier)."""
 from __future__ import annotations
 
 import json
@@ -15,8 +15,8 @@ def _name_whitelisted(name, whitelist: list[str]) -> bool:
 def discover_whatsapp_channels(conn, *, run: Runner = run_cmd, limit: int = 500) -> list[str]:
     payload = json.loads(run_wacli([config.WACLI_BIN, "chats", "list", "--json", "--limit", str(limit)], run=run))
     whitelist = [w.lower() for w in config.private_contacts()]
-    nuevos: list[str] = []
-    for chat in (payload.get("data") or []):  # data puede venir null
+    new_count: list[str] = []
+    for chat in (payload.get("data") or []):  # data may come back null
         kind = chat.get("kind")
         ext_id = chat.get("jid")
         if not ext_id or db.get_channel_by_ext(conn, ext_id) is not None:
@@ -24,10 +24,10 @@ def discover_whatsapp_channels(conn, *, run: Runner = run_cmd, limit: int = 500)
         if kind == "group":
             tier = "candidate"
         elif kind == "dm" and _name_whitelisted(chat.get("name"), whitelist):
-            tier = "watch"   # DM de contacto conocido → recolectar ya
+            tier = "watch"   # DM from a known contact → collect now
         else:
-            continue          # DM no-whitelisted / broadcast → ignorar
+            continue          # non-whitelisted DM / broadcast → ignore
         db.upsert_channel(conn, kind="whatsapp", ext_id=ext_id,
                           name=chat.get("name") or ext_id, tier=tier)
-        nuevos.append(ext_id)
-    return nuevos
+        new_count.append(ext_id)
+    return new_count
