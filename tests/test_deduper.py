@@ -20,8 +20,8 @@ def _cand(ref, text="t"):
         ts="2026-06-20T10:00:00Z", text=text)
 
 
-def _v(ref, title, kind="accion", urgency="none"):
-    status = "pending_review" if kind == "dudoso" else "open"
+def _v(ref, title, kind="action", urgency="none"):
+    status = "pending_review" if kind == "uncertain" else "open"
     return Verdict(source_ref=ref, kind=kind, status=status, title=title,
                    confidence=0.9, urgency=urgency)
 
@@ -157,8 +157,8 @@ def test_resolve_conservative_keeps_distinct(tmp_db):
 def test_resolve_passthrough_non_accion(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1"), _cand("M2")]
-    verdicts = [_v("M1", "Acto escolar", kind="aviso"),
-                _v("M2", "¿Es para Ramiro?", kind="dudoso")]
+    verdicts = [_v("M1", "Acto escolar", kind="notice"),
+                _v("M2", "¿Es para Ramiro?", kind="uncertain")]
     calls = []
     def run(args, **kw):
         calls.append(1)
@@ -202,12 +202,12 @@ def test_dedupe_existing_collapses_duplicate_events(tmp_db, monkeypatch):
     # Dos items de evento abiertos en el mismo canal: mismo cumple, fechas distintas
     conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, due_date, source_ref, is_event) "
-        "VALUES (?, 'aviso', 'open', 'Cumple de Sam', '2026-07-01', 'E1', 1)",
+        "VALUES (?, 'notice', 'open', 'Cumple de Sam', '2026-07-01', 'E1', 1)",
         (cid,),
     )
     conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, due_date, source_ref, is_event) "
-        "VALUES (?, 'aviso', 'open', 'Cumple de Sam', '2026-07-05', 'E2', 1)",
+        "VALUES (?, 'notice', 'open', 'Cumple de Sam', '2026-07-05', 'E2', 1)",
         (cid,),
     )
     conn.commit()
@@ -232,12 +232,12 @@ def test_resolve_dedups_event_reschedule(tmp_db, monkeypatch):
     cid = db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="X", tier="watch")
     conn.execute(
         "INSERT INTO items (channel_id,kind,status,title,due_date,source_ref,is_event) "
-        "VALUES (?, 'aviso','open','Cumple de Sam','2026-06-27','OLD',1)",
+        "VALUES (?, 'notice','open','Cumple de Sam','2026-06-27','OLD',1)",
         (cid,),
     )
     conn.commit()
     eid = conn.execute("SELECT id FROM items WHERE source_ref='OLD'").fetchone()["id"]
-    v = Verdict(source_ref="NEW", kind="aviso", status="open",
+    v = Verdict(source_ref="NEW", kind="notice", status="open",
                 title="Cumple de Sam", due_date="2026-06-26", is_event=True)
     cand = Candidate.from_text(channel_kind="whatsapp", channel_ext_id="g@g.us",
                                channel_name="X", source_ref="NEW", sender="x",

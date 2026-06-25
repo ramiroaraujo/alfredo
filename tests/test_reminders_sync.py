@@ -17,7 +17,7 @@ def _accion(conn, ref, title, urgency="none"):
         [Candidate.from_text(channel_kind="whatsapp", channel_ext_id="x@g.us",
             channel_name="Grupo X", source_ref=ref, sender="J",
             ts="2026-06-20T10:00:00Z", text="t")],
-        [Verdict(source_ref=ref, kind="accion", status="open", title=title,
+        [Verdict(source_ref=ref, kind="action", status="open", title=title,
                  confidence=0.9, urgency=urgency)])
     return conn.execute("SELECT id FROM items WHERE source_ref=?", (ref,)).fetchone()[0]
 

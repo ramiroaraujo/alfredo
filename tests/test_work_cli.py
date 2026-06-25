@@ -6,7 +6,7 @@ def test_work_items_lists_open(work_db, capsys):
     conn = work_conn()
     db.upsert_channel(conn, kind="slack", ext_id="D1", name="DM Bob", tier="watch")
     conn.execute("INSERT INTO items (channel_id, kind, status, title, source_ref) "
-                 "VALUES (1,'accion','open','Review PR 42','D1:1')")
+                 "VALUES (1,'action','open','Review PR 42','D1:1')")
     conn.commit()
     assert cli.main(["work", "items"]) == 0
     assert "Review PR 42" in capsys.readouterr().out
@@ -23,7 +23,7 @@ def test_work_channels_filters_by_tier(work_db, capsys):
 
 def test_work_run_dispatches_pipeline(work_db, monkeypatch, capsys):
     monkeypatch.setattr(cli, "_run_work_pipeline",
-                        lambda conn, **k: {"candidates": 3, "items": 1, "new_by_kind": {"accion": 1},
+                        lambda conn, **k: {"candidates": 3, "items": 1, "new_by_kind": {"action": 1},
                                            "followups": 2, "followups_closed": 1})
     assert cli.main(["work", "run"]) == 0
     out = capsys.readouterr().out

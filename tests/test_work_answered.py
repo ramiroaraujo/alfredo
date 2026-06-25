@@ -8,7 +8,7 @@ def _ch(conn):
     return db.upsert_channel(conn, kind="slack", ext_id="D1", name="DM Mehdi", tier="watch")
 
 
-def _item(conn, ch, *, kind="accion", status="open", title="Tell Mehdi where X lives",
+def _item(conn, ch, *, kind="action", status="open", title="Tell Mehdi where X lives",
           ref="D1:100.0", excerpt="where do i find X?"):
     cur = conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, source_ref, source_excerpt) "
@@ -59,9 +59,9 @@ def test_collect_skips_when_ramiro_never_replied(work_db):
 def test_collect_ignores_seguimiento_and_closed_and_no_colon(work_db):
     conn = work_conn()
     ch = _ch(conn)
-    _item(conn, ch, kind="seguimiento", ref="D1:200.0")          # wrong direction
-    _item(conn, ch, kind="accion", status="done", ref="D1:201.0")  # closed
-    _item(conn, ch, kind="accion", ref="noColonKey")             # not a channel:ts ref
+    _item(conn, ch, kind="followup", ref="D1:200.0")          # wrong direction
+    _item(conn, ch, kind="action", status="done", ref="D1:201.0")  # closed
+    _item(conn, ch, kind="action", ref="noColonKey")             # not a channel:ts ref
     http = _tail_http(replies_msgs=[], history_msgs=[{"ts": "9.0", "user": "U_TEST", "text": "hi"}])
     assert answered.collect_answered_candidates(conn, token="t", http=http) == []
 
@@ -92,8 +92,8 @@ from alfredo import store
 def test_reconcile_answered_closes_open_only(work_db):
     conn = work_conn()
     ch = _ch(conn)
-    a = _item(conn, ch, kind="accion", ref="D1:300.0")
-    b = _item(conn, ch, kind="accion", status="done", ref="D1:301.0")
+    a = _item(conn, ch, kind="action", ref="D1:300.0")
+    b = _item(conn, ch, kind="action", status="done", ref="D1:301.0")
     closed = store.reconcile_answered(conn, [a, b, 9999])  # b already done, 9999 missing
     assert closed == 1
     assert conn.execute("SELECT status FROM items WHERE id=?", (a,)).fetchone()[0] == "done"

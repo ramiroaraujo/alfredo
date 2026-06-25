@@ -32,7 +32,7 @@ def test_build_prompt_injects_people_map(monkeypatch):
 
 
 def test_parse_result_strips_markdown_fences():
-    fenced = "```json\n[{\"ref\":\"M1\",\"kind\":\"ruido\",\"confidence\":0.9}]\n```"
+    fenced = "```json\n[{\"ref\":\"M1\",\"kind\":\"noise\",\"confidence\":0.9}]\n```"
     rows = classifier.parse_result(fenced)
     assert rows[0]["ref"] == "M1"
 
@@ -46,9 +46,9 @@ def test_classify_maps_verdicts_and_status():
         [_cand("MSG_A", "cuota"), _cand("MSG_B", "ja"), _cand("MSG_C", "?")],
         today="2026-06-21", run=run)
     by_ref = {v.source_ref: v for v in verdicts}
-    # ruido se descarta → no aparece.
+    # noise se descarta → no aparece.
     assert set(by_ref) == {"MSG_A", "MSG_C"}
-    assert by_ref["MSG_A"].kind == "accion"
+    assert by_ref["MSG_A"].kind == "action"
     assert by_ref["MSG_A"].status == "open"
     assert by_ref["MSG_A"].due_date == "2026-06-25"
     assert by_ref["MSG_C"].status == "pending_review"
@@ -59,8 +59,8 @@ def test_classify_skips_row_without_ref_keeps_others():
     # A well-formed envelope whose array has a row missing "ref" must not nuke the whole chunk.
     import json
     def run(args, **kw):
-        rows = [{"kind": "accion", "title": "no ref here"},          # malformed → skipped
-                {"ref": "M2", "kind": "accion", "title": "keep me"}]
+        rows = [{"kind": "action", "title": "no ref here"},          # malformed → skipped
+                {"ref": "M2", "kind": "action", "title": "keep me"}]
         return json.dumps({"is_error": False, "result": json.dumps(rows)})
     v = classifier.classify([_cand("M1", "x"), _cand("M2", "y")], today="2026-06-21", run=run)
     assert [x.source_ref for x in v] == ["M2"]    # malformed row dropped, valid one survives
@@ -94,7 +94,7 @@ def _envelope(rows):
 
 def test_classify_extracts_urgency():
     def run(args, **kw):
-        return _envelope([{"ref": "M1", "kind": "accion", "title": "T",
+        return _envelope([{"ref": "M1", "kind": "action", "title": "T",
                            "urgency": "high", "confidence": 0.9}])
     v = classifier.classify([_cand("M1", "x")], today="2026-06-21", run=run)
     assert v[0].urgency == "high"
@@ -102,7 +102,7 @@ def test_classify_extracts_urgency():
 
 def test_classify_urgency_defaults_none():
     def run(args, **kw):
-        return _envelope([{"ref": "M1", "kind": "accion", "title": "T",
+        return _envelope([{"ref": "M1", "kind": "action", "title": "T",
                            "confidence": 0.9}])
     v = classifier.classify([_cand("M1", "x")], today="2026-06-21", run=run)
     assert v[0].urgency == "none"
@@ -116,7 +116,7 @@ def test_classify_retries_transient_claude_failure():
         calls["n"] += 1
         if calls["n"] == 1:
             raise ShellError(["claude"], 1, "")        # primer intento: fallo transitorio
-        return _envelope([{"ref": "M1", "kind": "accion", "title": "Pagar"}])
+        return _envelope([{"ref": "M1", "kind": "action", "title": "Pagar"}])
     v = classifier.classify([_cand("M1", "pagar la cuota")], today="2026-06-23", run=run)
     assert calls["n"] == 2                              # reintentó y tuvo éxito
     assert [x.source_ref for x in v] == ["M1"]
@@ -175,7 +175,7 @@ def test_classify_preserves_order_across_parallel_chunks():
 
     def run(args, **kw):
         refs = re.findall(r"\[(M\d+)\]", args[2])   # args[2] is the built prompt
-        rows = [{"ref": r, "kind": "accion", "title": "T"} for r in refs]
+        rows = [{"ref": r, "kind": "action", "title": "T"} for r in refs]
         return json.dumps({"is_error": False, "result": json.dumps(rows)})
 
     cands = [_cand(f"M{i}", "x") for i in range(120)]
@@ -210,8 +210,8 @@ def test_run_chunks_still_raises_on_error_envelope():
 def test_rows_to_verdicts_maps_is_event():
     from alfredo.classifier import _rows_to_verdicts
     rows = [
-        {"ref": "A", "kind": "aviso", "title": "Examen", "due_date": "2026-06-25", "is_event": True},
-        {"ref": "B", "kind": "accion", "title": "Pagar", "is_event": False},
+        {"ref": "A", "kind": "notice", "title": "Examen", "due_date": "2026-06-25", "is_event": True},
+        {"ref": "B", "kind": "action", "title": "Pagar", "is_event": False},
     ]
     vs = {v.source_ref: v for v in _rows_to_verdicts(rows)}
     assert vs["A"].is_event is True

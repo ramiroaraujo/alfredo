@@ -13,9 +13,9 @@ from alfredo.sources import slack
 WHITE_CHECK = "white_check_mark"   # ✅ → done
 X_MARK = "x"                       # ❌ → dismissed
 
-_EMOJI = {"accion": "📋", "dudoso": "🔎", "seguimiento": "↩️"}
+_EMOJI = {"action": "📋", "uncertain": "🔎", "followup": "↩️"}
 # Internal kind enum is Spanish; the work surface displays an English label.
-_KIND_LABEL = {"accion": "action", "dudoso": "review", "seguimiento": "follow-up", "aviso": "heads-up"}
+_KIND_LABEL = {"action": "action", "uncertain": "review", "followup": "follow-up", "notice": "heads-up"}
 _CLOSE_MARK = {"done": "✅", "dismissed": "✖️", "merged": "✖️"}
 _BA_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 
@@ -47,7 +47,7 @@ def _build_text(row, *, permalink) -> str:
 
 
 def _ensure_permalink(conn, row, *, token, http) -> str | None:
-    """ext_url si existe (seguimiento); si no, lo construye desde source_ref ('chan:ts') y lo cachea."""
+    """ext_url si existe (followup); si no, lo construye desde source_ref ('chan:ts') y lo cachea."""
     if row["ext_url"]:
         return row["ext_url"]
     ref = row["source_ref"] or ""

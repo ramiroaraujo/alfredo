@@ -16,7 +16,7 @@ def backfill_refs(conn, *, run: Runner = run_cmd) -> dict:
     filled = 0
     rows = conn.execute(
         "SELECT i.id, i.source_ref, c.ext_id FROM items i JOIN channels c ON c.id = i.channel_id "
-        "WHERE c.kind='whatsapp' AND i.status='open' AND i.kind='accion' AND i.source_ts IS NULL"
+        "WHERE c.kind='whatsapp' AND i.status='open' AND i.kind='action' AND i.source_ts IS NULL"
     ).fetchall()
     for row in rows:
         try:
@@ -30,7 +30,7 @@ def backfill_refs(conn, *, run: Runner = run_cmd) -> dict:
     # Forzar re-sync de los items con reminder vivo (reminder_id presente → delete+recreate).
     resynced = 0
     for row in conn.execute(
-        "SELECT id FROM items WHERE status='open' AND kind='accion' AND reminder_id IS NOT NULL"
+        "SELECT id FROM items WHERE status='open' AND kind='action' AND reminder_id IS NOT NULL"
     ).fetchall():
         store.mark_for_resync(conn, row["id"])
         resynced += 1

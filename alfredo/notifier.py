@@ -9,7 +9,7 @@ from alfredo.sources.base import Runner
 
 DUE_SOON_DAYS = 2
 
-_KIND_LABEL = {"accion": "acción", "aviso": "aviso", "dudoso": "dudoso"}
+_KIND_LABEL = {"action": "acción", "notice": "notice", "uncertain": "uncertain"}
 
 
 def build_digest(conn, *, today: str, new_by_kind=None) -> str | None:
@@ -22,7 +22,7 @@ def build_digest(conn, *, today: str, new_by_kind=None) -> str | None:
 
     due_rows = conn.execute(
         """SELECT title, due_date FROM items
-           WHERE status='open' AND kind='aviso' AND due_date IS NOT NULL
+           WHERE status='open' AND kind='notice' AND due_date IS NOT NULL
              AND due_date >= ? AND due_date <= ?
            ORDER BY due_date ASC""",
         (today, soon),
@@ -38,7 +38,7 @@ def build_digest(conn, *, today: str, new_by_kind=None) -> str | None:
     if new_total:
         desglose = ", ".join(
             f"{nb[k]} {_KIND_LABEL.get(k, k)}"
-            for k in ("accion", "aviso", "dudoso") if nb.get(k)
+            for k in ("action", "notice", "uncertain") if nb.get(k)
         )
         parts.append(f"🆕 {new_total} nuevos: {desglose}")
     if review:

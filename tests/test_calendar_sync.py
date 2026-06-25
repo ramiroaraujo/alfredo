@@ -40,7 +40,7 @@ def test_sync_pushes_future_event(tmp_db):
     conn = db.connect(); db.init_db(conn)
     db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="5to A", tier="watch")
     conn.execute("INSERT INTO items (channel_id,kind,status,title,due_date,source_ref,is_event) "
-                 "VALUES (1,'aviso','open','Prueba Naturales','2026-06-26','A',1)")
+                 "VALUES (1,'notice','open','Prueba Naturales','2026-06-26','A',1)")
     sent = {}
     def run(args, **kw):
         if "calendarList" in args: return json.dumps({"items":[{"id":"cal","summary":"Alfredo"}]})
@@ -62,7 +62,7 @@ def test_sync_patches_existing_event_on_reschedule(tmp_db):
     db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="X", tier="watch")
     conn.execute("INSERT INTO items (channel_id,kind,status,title,due_date,source_ref,is_event,"
                  "calendar_event_id,calendar_synced_at) "
-                 "VALUES (1,'aviso','open','Cumple Sam','2026-06-26','A',1,'evtX',NULL)")
+                 "VALUES (1,'notice','open','Cumple Sam','2026-06-26','A',1,'evtX',NULL)")
     seen = {}
     def run(args, **kw):
         if "calendarList" in args: return json.dumps({"items":[{"id":"cal","summary":"Alfredo"}]})
@@ -78,7 +78,7 @@ def test_sync_deletes_event_for_dismissed_item(tmp_db):
     conn = db.connect(); db.init_db(conn)
     db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="X", tier="watch")
     conn.execute("INSERT INTO items (channel_id,kind,status,title,due_date,source_ref,is_event,"
-                 "calendar_event_id) VALUES (1,'aviso','dismissed','Cancelado','2026-06-30','A',1,'evtZ')")
+                 "calendar_event_id) VALUES (1,'notice','dismissed','Cancelado','2026-06-30','A',1,'evtZ')")
     deleted = {}
     def run(args, **kw):
         if "calendarList" in args: return json.dumps({"items":[{"id":"cal","summary":"Alfredo"}]})

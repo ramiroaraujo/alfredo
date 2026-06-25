@@ -18,7 +18,7 @@ def _cand(ref, ts, text="hola"):
 def test_apply_verdicts_inserts_items(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1", "2026-06-20T10:00:00Z", "pagar cuota")]
-    verdicts = [Verdict(source_ref="M1", kind="accion", status="open",
+    verdicts = [Verdict(source_ref="M1", kind="action", status="open",
                         title="Pagar cuota", due_date="2026-06-25", confidence=0.9)]
     res = store.apply_verdicts(conn, cands, verdicts)
     assert res["inserted"] == 1
@@ -32,17 +32,17 @@ def test_apply_verdicts_returns_new_by_kind(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1", "2026-06-20T10:00:00Z"), _cand("M2", "2026-06-20T11:00:00Z")]
     verdicts = [
-        Verdict(source_ref="M1", kind="accion", status="open", title="A", confidence=0.9),
-        Verdict(source_ref="M2", kind="aviso", status="open", title="B", confidence=0.9),
+        Verdict(source_ref="M1", kind="action", status="open", title="A", confidence=0.9),
+        Verdict(source_ref="M2", kind="notice", status="open", title="B", confidence=0.9),
     ]
     res = store.apply_verdicts(conn, cands, verdicts)
-    assert res["new_by_kind"] == {"accion": 1, "aviso": 1}
+    assert res["new_by_kind"] == {"action": 1, "notice": 1}
 
 
 def test_apply_verdicts_dedups_by_source_ref(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1", "2026-06-20T10:00:00Z")]
-    v = [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)]
+    v = [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)]
     store.apply_verdicts(conn, cands, v)
     res2 = store.apply_verdicts(conn, cands, v)  # idempotente
     assert res2["inserted"] == 0 and res2["skipped"] == 1
@@ -61,7 +61,7 @@ def test_advance_watermarks_sets_max_ts(tmp_db):
 def test_mark_item_records_decision(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z", "rifa")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="Rifa", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="Rifa", confidence=0.9)])
     item_id = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.mark_item(conn, item_id, "dismissed")
     row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
@@ -74,7 +74,7 @@ def test_mark_item_records_decision(tmp_db):
 def test_apply_verdicts_persists_urgency(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1", "2026-06-20T10:00:00Z")]
-    v = [Verdict(source_ref="M1", kind="accion", status="open",
+    v = [Verdict(source_ref="M1", kind="action", status="open",
                  title="T", confidence=0.9, urgency="high")]
     store.apply_verdicts(conn, cands, v)
     row = conn.execute("SELECT urgency FROM items WHERE source_ref='M1'").fetchone()
@@ -84,7 +84,7 @@ def test_apply_verdicts_persists_urgency(tmp_db):
 def test_mark_reminder_pushed_sets_synced_at(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.mark_reminder_pushed(conn, iid)
     row = conn.execute("SELECT reminder_synced_at FROM items WHERE id=?", (iid,)).fetchone()
@@ -94,7 +94,7 @@ def test_mark_reminder_pushed_sets_synced_at(tmp_db):
 def test_set_reminder_id(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.set_reminder_id(conn, iid, "EXT-123")
     row = conn.execute("SELECT reminder_id FROM items WHERE id=?", (iid,)).fetchone()
@@ -104,7 +104,7 @@ def test_set_reminder_id(tmp_db):
 def test_update_item_fields_triggers_resync(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.mark_reminder_pushed(conn, iid)
     store.set_reminder_id(conn, iid, "EXT-1")
@@ -121,7 +121,7 @@ def test_update_item_fields_triggers_resync(tmp_db):
 def test_mark_merged_sets_status_and_decision(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.mark_merged(conn, iid, 42)
     assert conn.execute("SELECT status FROM items WHERE id=?", (iid,)).fetchone()[0] == "merged"
@@ -133,7 +133,7 @@ def test_apply_verdicts_persists_source_ts(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1", "2026-06-20T10:00:00Z")]
     store.apply_verdicts(conn, cands,
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     row = conn.execute("SELECT source_ts FROM items WHERE source_ref='M1'").fetchone()
     assert row["source_ts"] == "2026-06-20T10:00:00Z"
 
@@ -141,7 +141,7 @@ def test_apply_verdicts_persists_source_ts(tmp_db):
 def test_set_source_ts(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.set_source_ts(conn, iid, "2026-06-01T01:03:41Z")
     assert conn.execute("SELECT source_ts FROM items WHERE id=?", (iid,)).fetchone()[0] == "2026-06-01T01:03:41Z"
@@ -155,14 +155,14 @@ def test_apply_verdicts_skips_own_message(tmp_db):
         ts="2026-06-20T10:00:00Z", text="hoy te paso")]
     # un verdict (mal comportado) que referencia el mensaje propio de Ramiro
     store.apply_verdicts(conn, cands,
-        [Verdict(source_ref="MINE", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="MINE", kind="action", status="open", title="T", confidence=0.9)])
     assert conn.execute("SELECT count(*) FROM items WHERE source_ref='MINE'").fetchone()[0] == 0
 
 
 def test_mark_for_resync_keeps_reminder_id(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.mark_reminder_pushed(conn, iid)
     store.set_reminder_id(conn, iid, "E1")
@@ -179,7 +179,7 @@ def test_apply_verdicts_persists_is_event(tmp_db):
     from alfredo.classifier import Verdict
     cand = Candidate.from_text(channel_kind="whatsapp", channel_ext_id="g@g.us",
         channel_name="X", source_ref="A", sender="x", ts="2026-06-25T00:00:00Z", text="Examen")
-    v = Verdict(source_ref="A", kind="aviso", status="open", title="Examen",
+    v = Verdict(source_ref="A", kind="notice", status="open", title="Examen",
                 due_date="2026-06-25", is_event=True)
     store.apply_verdicts(conn, [cand], [v])
     row = conn.execute("SELECT is_event FROM items WHERE source_ref='A'").fetchone()
@@ -190,7 +190,7 @@ def test_calendar_id_helpers(tmp_db):
     conn = db.connect(); db.init_db(conn)
     db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="X", tier="watch")
     conn.execute("INSERT INTO items (channel_id,kind,status,title,source_ref,is_event) "
-                 "VALUES (1,'aviso','open','E','A',1)")
+                 "VALUES (1,'notice','open','E','A',1)")
     iid = conn.execute("SELECT id FROM items WHERE source_ref='A'").fetchone()["id"]
     store.set_calendar_event_id(conn, iid, "evt123")
     store.mark_calendar_synced(conn, iid)

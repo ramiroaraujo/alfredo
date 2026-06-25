@@ -21,7 +21,7 @@ def test_upsert_followups_creates_open_seguimiento_with_link(work_db):
     assert res["upserted"] == 1
     row = conn.execute("SELECT kind, status, title, who, urgency, ext_url, source_ref "
                        "FROM items").fetchone()
-    assert row["kind"] == "seguimiento" and row["status"] == "open"
+    assert row["kind"] == "followup" and row["status"] == "open"
     assert row["title"] == "Follow up with Toni re: approval"
     assert row["who"] == "Toni" and row["urgency"] == "high"
     assert row["ext_url"] == "https://x/p1" and row["source_ref"] == "C9"

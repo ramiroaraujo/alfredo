@@ -81,7 +81,7 @@ def _ensure_followups_channel(conn) -> int:
 
 
 def upsert_followups(conn, units, verdicts) -> dict:
-    """Crea/actualiza un item 'seguimiento' abierto por conversación en awaiting.
+    """Crea/actualiza un item 'followup' abierto por conversación en awaiting.
     Path separado de apply_verdicts: NO pasa por el guard SELF_SENDER (a propósito
     crea items desde los propios mensajes de Ramiro). ext_url = permalink clickeable."""
     by_key = {u.conv_key: u for u in units}
@@ -105,7 +105,7 @@ def upsert_followups(conn, units, verdicts) -> dict:
                  urgency=excluded.urgency, source_excerpt=excluded.source_excerpt,
                  source_ts=excluded.source_ts, ext_url=excluded.ext_url,
                  ext_status='awaiting', updated_at=datetime('now')""",
-            (chan_id, "seguimiento", "open", title, v.reason, None, None, None, None,
+            (chan_id, "followup", "open", title, v.reason, None, None, None, None,
              v.who, 1.0, None, v.conv_key, u.ask_text, v.urgency,
              slack._ts_to_rfc3339(u.ask_ts), "awaiting", u.permalink))
         upserted += 1
@@ -114,7 +114,7 @@ def upsert_followups(conn, units, verdicts) -> dict:
 
 
 def reconcile_followups(conn, awaiting_keys: set) -> int:
-    """Items seguimiento abiertos cuya conversación ya no está en awaiting → done
+    """Items followup abiertos cuya conversación ya no está en awaiting → done
     (el otro respondió o el ask se cayó). Patrón reconcile estilo ClickUp."""
     chan = db.get_channel_by_ext(conn, slack.FOLLOWUPS_EXT_ID)
     if chan is None:
@@ -122,7 +122,7 @@ def reconcile_followups(conn, awaiting_keys: set) -> int:
     closed = 0
     for row in conn.execute(
             "SELECT id, source_ref FROM items "
-            "WHERE channel_id=? AND kind='seguimiento' AND status='open'",
+            "WHERE channel_id=? AND kind='followup' AND status='open'",
             (chan["id"],)).fetchall():
         if row["source_ref"] not in awaiting_keys:
             mark_item(conn, row["id"], "done")
@@ -218,13 +218,13 @@ def set_ext_url(conn, item_id: int, url: str) -> None:
 
 
 def items_to_post(conn):
-    """Items abiertos aún no posteados a la self-DM (accion/seguimiento/dudoso)."""
+    """Items abiertos aún no posteados a la self-DM (action/followup/uncertain)."""
     return conn.execute(
         "SELECT i.id, i.kind, i.title, i.detail, i.source_ref, i.source_ts, i.ext_url, "
         "       c.name AS channel "
         "FROM items i JOIN channels c ON c.id = i.channel_id "
         "WHERE i.status='open' AND i.dm_ts IS NULL "
-        "  AND i.kind IN ('accion','seguimiento','dudoso') "
+        "  AND i.kind IN ('action','followup','uncertain') "
         "ORDER BY i.id").fetchall()
 
 

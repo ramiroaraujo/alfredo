@@ -31,7 +31,7 @@ def collect_answered_candidates(conn, *, token: str | None = None,
     user_id = config.work_slack_user_id()
     rows = conn.execute(
         "SELECT id, title, source_ref, source_excerpt FROM items "
-        "WHERE status='open' AND kind IN ('accion','dudoso') AND source_ref LIKE '%:%'"
+        "WHERE status='open' AND kind IN ('action','uncertain') AND source_ref LIKE '%:%'"
     ).fetchall()
     names: dict = {}
     units: list[AnsweredUnit] = []

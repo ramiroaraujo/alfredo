@@ -24,13 +24,13 @@ def test_pipeline_end_to_end(work_db, monkeypatch):
 
     def run(args, **kw):   # claude -p classifier
         return ('{"is_error": false, "result": "[{\\"ref\\": \\"D1:1718900100.000200\\", '
-                '\\"kind\\": \\"accion\\", \\"title\\": \\"Review PR 42\\", \\"urgency\\": \\"high\\"}]"}')
+                '\\"kind\\": \\"action\\", \\"title\\": \\"Review PR 42\\", \\"urgency\\": \\"high\\"}]"}')
 
     res = run_work_pipeline(conn, token="t", http=http, run=run,
                             now=datetime(2024, 6, 21, tzinfo=timezone.utc))
     assert res["items"] == 1
     row = conn.execute("SELECT kind, title, urgency FROM items").fetchone()
-    assert (row["kind"], row["title"], row["urgency"]) == ("accion", "Review PR 42", "high")
+    assert (row["kind"], row["title"], row["urgency"]) == ("action", "Review PR 42", "high")
     # watermark advanced for the DM channel
     assert conn.execute("SELECT count(*) FROM watermarks WHERE channel_ext_id='D1'").fetchone()[0] == 1
 
@@ -56,7 +56,7 @@ def test_run_work_pipeline_isolates_deduper_failure(work_db, monkeypatch):
 
     def run(args, **kw):   # claude -p classifier
         return ('{"is_error": false, "result": "[{\\"ref\\": \\"D1:1718900100.000200\\", '
-                '\\"kind\\": \\"accion\\", \\"title\\": \\"Review PR 42\\", \\"urgency\\": \\"high\\"}]"}')
+                '\\"kind\\": \\"action\\", \\"title\\": \\"Review PR 42\\", \\"urgency\\": \\"high\\"}]"}')
 
     # deduper revienta → cae a insertar los verdicts sin dedup, no crashea.
     res = run_work_pipeline(conn, token="t", http=http, run=run,
@@ -93,7 +93,7 @@ def test_pipeline_uses_opus_model_and_seed_window(work_db, monkeypatch):
 
 def test_pipeline_runs_followup_pass(work_db, monkeypatch):
     # The pipeline must run the follow-up pass after the incoming pass and persist a
-    # seguimiento item + report counts. Both passes' collaborators are intercepted.
+    # followup item + report counts. Both passes' collaborators are intercepted.
     from alfredo.work import pipeline, followup
     from alfredo.work.followup import FollowupUnit, FollowupVerdict
 
@@ -112,7 +112,7 @@ def test_pipeline_runs_followup_pass(work_db, monkeypatch):
     res = pipeline.run_work_pipeline(conn, token="t", run=lambda *a, **k: "")
     assert res["followups"] == 1
     row = conn.execute("SELECT kind, status, ext_url FROM items "
-                       "WHERE kind='seguimiento'").fetchone()
+                       "WHERE kind='followup'").fetchone()
     assert row["status"] == "open" and row["ext_url"] == "https://x/p1"
 
 

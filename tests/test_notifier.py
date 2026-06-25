@@ -23,9 +23,9 @@ def test_build_digest_none_when_empty(tmp_db):
 def test_build_digest_counts_review_and_due_soon_avisos(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1"), _cand("M2")], [
-        Verdict(source_ref="M1", kind="dudoso", status="pending_review",
+        Verdict(source_ref="M1", kind="uncertain", status="pending_review",
                 title="¿Reunión?", confidence=0.4, agent_question="¿quién?"),
-        Verdict(source_ref="M2", kind="aviso", status="open",
+        Verdict(source_ref="M2", kind="notice", status="open",
                 title="Acto fin de año", due_date="2026-06-22", confidence=0.9),
     ])
     digest = notifier.build_digest(conn, today="2026-06-21")
@@ -38,7 +38,7 @@ def test_build_digest_ignores_open_acciones(tmp_db):
     conn = _setup(tmp_db)
     # Una acción open con fecha próxima NO debe disparar el digest (va a Reminders).
     store.apply_verdicts(conn, [_cand("M1")], [
-        Verdict(source_ref="M1", kind="accion", status="open",
+        Verdict(source_ref="M1", kind="action", status="open",
                 title="Pagar algo", due_date="2026-06-22", confidence=0.9)])
     assert notifier.build_digest(conn, today="2026-06-21") is None
 
@@ -46,7 +46,7 @@ def test_build_digest_ignores_open_acciones(tmp_db):
 def test_notify_sends_to_own_jid(tmp_db, local_config):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1")], [
-        Verdict(source_ref="M1", kind="dudoso", status="pending_review",
+        Verdict(source_ref="M1", kind="uncertain", status="pending_review",
                 title="X", confidence=0.4, agent_question="?")])
     sent = {}
 
@@ -64,13 +64,13 @@ def test_notify_sends_to_own_jid(tmp_db, local_config):
 def test_digest_includes_new_breakdown(tmp_db):
     conn = _setup(tmp_db)
     digest = notifier.build_digest(conn, today="2026-06-21",
-                                   new_by_kind={"accion": 1, "aviso": 1})
-    assert "🆕 2 nuevos: 1 acción, 1 aviso" in digest
+                                   new_by_kind={"action": 1, "notice": 1})
+    assert "🆕 2 nuevos: 1 acción, 1 notice" in digest
 
 
 def test_digest_fires_on_new_only(tmp_db):
     conn = _setup(tmp_db)   # no pending_review, no avisos due-soon
-    assert notifier.build_digest(conn, today="2026-06-21", new_by_kind={"accion": 1}) is not None
+    assert notifier.build_digest(conn, today="2026-06-21", new_by_kind={"action": 1}) is not None
     assert notifier.build_digest(conn, today="2026-06-21", new_by_kind=None) is None
 
 

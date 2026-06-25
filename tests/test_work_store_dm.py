@@ -6,7 +6,7 @@ def _channel(conn):
     return db.upsert_channel(conn, kind="slack", ext_id="C9", name="#eng", tier="core")
 
 
-def _item(conn, ch, *, kind="accion", status="open", title="t", ref="C9:1.0",
+def _item(conn, ch, *, kind="action", status="open", title="t", ref="C9:1.0",
           detail=None, source_ts=None):
     cur = conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, detail, source_ref, source_ts) "
@@ -34,12 +34,12 @@ def test_mark_dm_posted_and_awaiting(work_db):
 def test_items_to_post_filters(work_db):
     conn = work_conn()
     ch = _channel(conn)
-    keep = _item(conn, ch, kind="accion", ref="C9:1")
-    _item(conn, ch, kind="dudoso", ref="C9:2")                # included
-    _item(conn, ch, kind="seguimiento", ref="C9:3")           # included
-    _item(conn, ch, kind="aviso", ref="C9:4")                 # excluded (kind)
-    _item(conn, ch, kind="accion", status="done", ref="C9:5") # excluded (closed)
-    posted = _item(conn, ch, kind="accion", ref="C9:6")
+    keep = _item(conn, ch, kind="action", ref="C9:1")
+    _item(conn, ch, kind="uncertain", ref="C9:2")                # included
+    _item(conn, ch, kind="followup", ref="C9:3")           # included
+    _item(conn, ch, kind="notice", ref="C9:4")                 # excluded (kind)
+    _item(conn, ch, kind="action", status="done", ref="C9:5") # excluded (closed)
+    posted = _item(conn, ch, kind="action", ref="C9:6")
     store.mark_dm_posted(conn, posted, channel="D1", ts="9.9") # excluded (already posted)
     ids = [r["id"] for r in store.items_to_post(conn)]
     assert keep in ids and len(ids) == 3

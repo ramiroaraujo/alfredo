@@ -9,7 +9,7 @@ def _ch(conn):
     return db.upsert_channel(conn, kind="slack", ext_id="C9", name="#eng", tier="core")
 
 
-def _item(conn, ch, *, kind="accion", status="open", title="Reply Ana", ref="C9:1.0",
+def _item(conn, ch, *, kind="action", status="open", title="Reply Ana", ref="C9:1.0",
           detail=None, source_ts=None, ext_url=None):
     cur = conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, detail, source_ref, source_ts, ext_url) "
@@ -21,7 +21,7 @@ def _item(conn, ch, *, kind="accion", status="open", title="Reply Ana", ref="C9:
 # --- message format ---
 
 def test_build_text_full():
-    row = {"kind": "accion", "title": "Reply Ana", "detail": "re: budget",
+    row = {"kind": "action", "title": "Reply Ana", "detail": "re: budget",
            "source_ts": "2024-06-20T14:32:00Z", "channel": "#eng"}
     out = notifier._build_text(row, permalink="https://x/p1")
     assert out.startswith("📋 [action] Reply Ana")
@@ -31,7 +31,7 @@ def test_build_text_full():
 
 
 def test_build_text_omits_detail_time_link():
-    row = {"kind": "dudoso", "title": "Maybe?", "detail": None,
+    row = {"kind": "uncertain", "title": "Maybe?", "detail": None,
            "source_ts": None, "channel": "#eng"}
     out = notifier._build_text(row, permalink=None)
     assert out == "🔎 [review] Maybe?\nvia #eng"

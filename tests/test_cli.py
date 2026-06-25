@@ -102,7 +102,7 @@ def test_main_item_dismiss(tmp_db):
     db.upsert_channel(conn, kind="whatsapp", ext_id="x@g.us", name="X", tier="core")
     conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, source_ref) "
-        "VALUES (1,'accion','open','T','M1')")
+        "VALUES (1,'action','open','T','M1')")
     conn.commit()
     assert cli.main(["item", "1", "dismiss"]) == 0
     assert db.connect().execute(
@@ -200,7 +200,7 @@ def test_run_pipeline_syncs_calendar_for_event(tmp_db, monkeypatch):
     monkeypatch.setattr(cli.collector, "collect_new", lambda conn, **kw: [cand])
     monkeypatch.setattr(cli.media, "enrich", lambda cands, **kw: cands)
     monkeypatch.setattr(cli.classifier, "classify", lambda cands, **kw: [
-        Verdict(source_ref="A", kind="aviso", status="open", title="Examen",
+        Verdict(source_ref="A", kind="notice", status="open", title="Examen",
                 due_date="2026-06-26", is_event=True)])
     monkeypatch.setattr(cli.reminders_sync, "sync", lambda conn, **kw: {"pushed":0,"done":0,"dismissed":0})
     captured = {}

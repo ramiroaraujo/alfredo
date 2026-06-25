@@ -17,7 +17,7 @@ def _pushed_item_without_ts(conn):
         [Candidate.from_text(channel_kind="whatsapp", channel_ext_id="x@g.us",
             channel_name="Grupo X", source_ref="MID1", sender="J",
             ts="2026-06-01T01:03:41Z", text="t")],
-        [Verdict(source_ref="MID1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="MID1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='MID1'").fetchone()[0]
     # simular item viejo: ya pusheado con reminder vivo pero SIN source_ts
     conn.execute("UPDATE items SET source_ts=NULL, reminder_synced_at=datetime('now'), "

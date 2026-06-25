@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS channels (
 CREATE TABLE IF NOT EXISTS items (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   channel_id     INTEGER NOT NULL REFERENCES channels(id),
-  kind           TEXT NOT NULL,         -- 'accion' | 'aviso'
+  kind           TEXT NOT NULL,         -- 'action' | 'notice'
   status         TEXT NOT NULL,         -- 'pending_review'|'open'|'done'|'dismissed'|'merged'
   title          TEXT NOT NULL,
   detail         TEXT,

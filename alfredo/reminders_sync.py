@@ -105,7 +105,7 @@ def sync(conn, *, run: Runner = run_cmd) -> dict:
         "       i.reminder_id, i.source_ref, i.source_ts, "
         "       c.name AS channel, c.kind AS ckind "
         "FROM items i JOIN channels c ON c.id = i.channel_id "
-        "WHERE i.status='open' AND i.kind='accion' AND i.reminder_synced_at IS NULL"
+        "WHERE i.status='open' AND i.kind='action' AND i.reminder_synced_at IS NULL"
     ).fetchall():
         stale = list(marker_ids.get(row["id"], []))
         if row["reminder_id"] and row["reminder_id"] not in stale:

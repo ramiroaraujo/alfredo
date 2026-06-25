@@ -13,8 +13,8 @@ from alfredo.sources.base import Candidate, Runner
 
 _PROMPT = Path(__file__).parent / "classifier_prompt.md"
 
-# kind → status del item resultante. 'ruido' se descarta.
-_STATUS = {"accion": "open", "aviso": "open", "dudoso": "pending_review"}
+# kind → status del item resultante. 'noise' se descarta.
+_STATUS = {"action": "open", "notice": "open", "uncertain": "pending_review"}
 
 CHUNK_SIZE = 50          # candidatos por llamada a claude -p (evita prompts gigantes / timeout)
 _CLASSIFY_CONCURRENCY = 8  # llamadas claude -p en paralelo (I/O-bound: subprocess)
@@ -56,7 +56,7 @@ def build_prompt(
     ]
     dismissed = ""
     if dismissed_hints:
-        dismissed = ("Patrones que el usuario ya descartó antes (tratá similares como ruido):\n"
+        dismissed = ("Patrones que el usuario ya descartó antes (tratá similares como noise):\n"
                      + "\n".join(f"- {h}" for h in dismissed_hints))
     text = (prompt_path.read_text()
             .replace("{{TODAY}}", today)
@@ -82,9 +82,9 @@ def _rows_to_verdicts(rows: list[dict]) -> list["Verdict"]:
         ref = r.get("ref")
         if not ref:
             continue
-        kind = r.get("kind", "dudoso")
+        kind = r.get("kind", "uncertain")
         status = _STATUS.get(kind)
-        if status is None:  # 'ruido' → descartar
+        if status is None:  # 'noise' → descartar
             continue
         urgency = (r.get("urgency") or "none").lower()
         if urgency not in ("none", "low", "medium", "high"):

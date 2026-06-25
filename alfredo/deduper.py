@@ -117,12 +117,12 @@ def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
     """Dedup por corrida. Agrupa acciones y eventos nuevos por canal y los clusteriza
     contra los items open existentes del canal. El resto pasa derecho."""
     ref_to_channel = {c.source_ref: c.channel_ext_id for c in cands}
-    new_items: list[Verdict] = [v for v in verdicts if not (v.kind == "accion" or v.is_event)]
+    new_items: list[Verdict] = [v for v in verdicts if not (v.kind == "action" or v.is_event)]
     updates: list[Update] = []
 
     by_channel: dict[str, list[Verdict]] = {}
     for v in verdicts:
-        if not (v.kind == "accion" or v.is_event):
+        if not (v.kind == "action" or v.is_event):
             continue
         ext = ref_to_channel.get(v.source_ref)
         if ext is None:
@@ -136,7 +136,7 @@ def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
         if channel is not None:
             existing = conn.execute(
                 "SELECT id, title, detail, due_date, due_time, urgency, is_event FROM items "
-                "WHERE channel_id=? AND status='open' AND (kind='accion' OR is_event=1)",
+                "WHERE channel_id=? AND status='open' AND (kind='action' OR is_event=1)",
                 (channel["id"],),
             ).fetchall()
 
@@ -185,16 +185,16 @@ def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
 
 
 def dedupe_existing(conn, *, run: Runner = run_cmd) -> int:
-    """Limpieza retroactiva: clusteriza los items open/accion existentes por canal.
+    """Limpieza retroactiva: clusteriza los items open/action existentes por canal.
     Cada cluster de >1 colapsa en el de menor id (sobreviviente); el resto → 'merged'."""
     merged = 0
     channel_ids = [r["channel_id"] for r in conn.execute(
-        "SELECT DISTINCT channel_id FROM items WHERE status='open' AND (kind='accion' OR is_event=1)"
+        "SELECT DISTINCT channel_id FROM items WHERE status='open' AND (kind='action' OR is_event=1)"
     ).fetchall()]
     for cid in channel_ids:
         rows = conn.execute(
             "SELECT id, title, detail, due_date, due_time, urgency, is_event FROM items "
-            "WHERE channel_id=? AND status='open' AND (kind='accion' OR is_event=1) ORDER BY id",
+            "WHERE channel_id=? AND status='open' AND (kind='action' OR is_event=1) ORDER BY id",
             (cid,),
         ).fetchall()
         if len(rows) < 2:
