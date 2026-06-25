@@ -16,12 +16,12 @@ existing 4×/day + broad work-run cadence and the user xoxp token.
 The work pipeline (`alfredo/work/pipeline.py::run_work_pipeline`) already does:
 collect → classify → dedup → `apply_verdicts` → advance watermarks, then a guarded
 follow-up pass. Items live in the **work DB** (`~/.alfredo/alfredo-work.db`), kinds
-`accion` / `dudoso` / `seguimiento`, status `open` / `done` / `dismissed` / `merged`.
+`action` / `uncertain` / `followup`, status `open` / `done` / `dismissed` / `merged`.
 Presentation has been deferred until now.
 
 The **personal** flow is the precedent (do not modify it):
 - `alfredo/notifier.py` → one-line digest ping to the WhatsApp self-note.
-- `alfredo/reminders_sync.py` → each `accion` becomes a **Mac Reminder** (the
+- `alfredo/reminders_sync.py` → each `action` becomes a **Mac Reminder** (the
   completable surface); ticking the reminder reconciles the item to `done`. Carries
   a `[alfredo:<id>]` marker and a Gmail link built from `rfc822msgid`.
 
@@ -44,7 +44,7 @@ is the exact analog of "tick the Mac Reminder → item done".
 | Surface | Slack **self-DM** (resolved via `conversations.open(users=<self id>)`) |
 | Completion mechanism | **Emoji reaction**, read via `reactions.get` on the stored message ts |
 | Reaction vocabulary | ✅ (`white_check_mark`) → `done`; ❌ (`x`) → `dismissed` |
-| Scope (what posts) | **All open items**: `accion` + `seguimiento` + `dudoso` |
+| Scope (what posts) | **All open items**: `action` + `followup` + `uncertain` |
 | Message granularity | **One message per item** (required to react per-item) |
 | Cadence | Piggyback the existing work-run cadence; no new scheduling |
 
@@ -91,7 +91,7 @@ yet annotated.
 - `mark_dm_posted(conn, item_id, *, channel, ts)` — set `dm_channel`, `dm_ts`.
 - `mark_dm_closed(conn, item_id)` — set `dm_closed_at=datetime('now')`.
 - `items_to_post(conn) -> rows` — `status='open'` AND `dm_ts IS NULL`, kinds in
-  (`accion`,`seguimiento`,`dudoso`). Joins channel name; selects
+  (`action`,`followup`,`uncertain`). Joins channel name; selects
   `id, kind, title, detail, source_ref, source_ts, ext_url, channel`.
 - `items_awaiting_reaction(conn) -> rows` — `status='open'` AND `dm_ts IS NOT NULL`
   (id, dm_channel, dm_ts).
@@ -129,11 +129,11 @@ vía {channel} · {dd/mm HH:MM}
 🔗 {permalink}
 ```
 
-- `{emoji}`: 📋 for `accion`, 🔎 for `dudoso`, ↩️ for `seguimiento`.
+- `{emoji}`: 📋 for `action`, 🔎 for `uncertain`, ↩️ for `followup`.
 - `{detail}` line omitted when empty.
 - Time: `source_ts` → `dd/mm HH:MM` in `America/Argentina/Buenos_Aires` (reuse the
   `_local_hhmm` logic from `reminders_sync`; omit the line when ts is naive/absent).
-- `🔗 {permalink}`: `ext_url` if present (seguimiento always has it); otherwise split
+- `🔗 {permalink}`: `ext_url` if present (followup always has it); otherwise split
   `source_ref` on the **last** `:` → `(channel_id, ts)`, call
   `slack.get_permalink(channel_id, ts)`, and **cache** the result back into `ext_url`
   via a small `store.set_ext_url(conn, id, url)` so it is computed once. Omit the line
@@ -160,7 +160,7 @@ self-DM always reflects state.
 #### Idempotency / first run
 
 `post_new` only posts items with `dm_ts IS NULL`, so re-runs never duplicate. The first
-run posts the entire current open backlog (including `dudoso`) as a burst. Posting is
+run posts the entire current open backlog (including `uncertain`) as a burst. Posting is
 serialized; on a `429`/rate-limit the Slack call already retries with backoff (confirm
 in `_http`; if absent, the post loop sleeps and retries the same item). A large first
 burst is expected and acceptable.

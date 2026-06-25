@@ -1,35 +1,35 @@
-# Dedup semántico (Fase 3) — Implementation Plan
+# Semantic dedup (Phase 3) — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Colapsar múltiples mensajes sobre la misma acción en un solo item/reminder, vía un paso de dedup semántico con LLM (por corrida + limpieza retroactiva).
+**Goal:** Collapse multiple messages about the same action into a single item/reminder, via an LLM semantic-dedup step (per run + retroactive cleanup).
 
-**Architecture:** Nuevo módulo `alfredo/deduper.py` que hace clustering semántico vía `claude -p` (mismo patrón que el classifier: detrás del `run` inyectable, `strip_anthropic_key=True`, parseo de envelope). Se inserta en `run_pipeline` entre `classify` y el store, con try/except (si falla, degrada a insertar los verdicts tal cual). Estado nuevo de item `merged`; `update_item_fields` dispara re-sync del reminder (delete + recreate, porque reminders-cli no edita prioridad/fecha). Comando `alfredo dedupe` para limpieza retroactiva.
+**Architecture:** New module `alfredo/deduper.py` that does semantic clustering via `claude -p` (same pattern as the classifier: behind the injectable `run`, `strip_anthropic_key=True`, envelope parsing). It's inserted into `run_pipeline` between `classify` and the store, with try/except (if it fails, it degrades to inserting the verdicts as-is). New item status `merged`; `update_item_fields` triggers a reminder re-sync (delete + recreate, because reminders-cli can't edit priority/date). `alfredo dedupe` command for retroactive cleanup.
 
-**Tech Stack:** Python 3.14 stdlib-only en runtime (sqlite3, subprocess, json, re, dataclasses, pathlib), pytest dev-only, `.venv` en la raíz. CLIs externos (`claude`, `reminders`, `wacli`) detrás del `Runner` inyectable.
+**Tech Stack:** Python 3.14 stdlib-only at runtime (sqlite3, subprocess, json, re, dataclasses, pathlib), pytest dev-only, `.venv` at the root. External CLIs (`claude`, `reminders`, `wacli`) behind the injectable `Runner`.
 
 ## Global Constraints
 
-- Stdlib-only en runtime; pytest solo en dev. Correr con `.venv/bin/python -m pytest`.
-- NO PII familiar en archivos versionados (teléfonos reales, nombres de hijos, JIDs/dominios reales). Tests 100% sintéticos (`x@g.us`, `5490000000000@s.whatsapp.net`, "Hijo Uno"). La PII vive solo en `~/.alfredo/alfredo.local.toml` (no versionado).
-- El classifier/deduper SIEMPRE llaman `claude -p` con `strip_anthropic_key=True` (sino "Credit balance too low").
-- Modelo de dedup: `config.CLASSIFIER_MODEL` (Sonnet 4.6), misma vía headless que el classifier.
-- Conservador: ante la duda NO mergea (mejor un dup que perder una acción distinta). Nunca mergea entre `kind` distintos ni entre canales distintos. Solo `kind='accion'`.
-- Subagentes: stagear archivos explícitos en cada commit (NUNCA `git add -A`).
-- `status` es TEXT libre sin CHECK → el nuevo valor `merged` NO requiere migración de schema.
+- Stdlib-only at runtime; pytest only in dev. Run with `.venv/bin/python -m pytest`.
+- NO family PII in versioned files (real phone numbers, children's names, real JIDs/domains). Tests are 100% synthetic (`x@g.us`, `5490000000000@s.whatsapp.net`, "Hijo Uno"). PII lives only in `~/.alfredo/alfredo.local.toml` (not versioned).
+- The classifier/deduper ALWAYS call `claude -p` with `strip_anthropic_key=True` (otherwise "Credit balance too low").
+- Dedup model: `config.CLASSIFIER_MODEL` (Sonnet 4.6), same headless path as the classifier.
+- Conservative: when in doubt, do NOT merge (better a dup than losing a distinct action). Never merges across different `kind`s nor across different channels. Only `kind='action'`.
+- Subagents: stage explicit files in each commit (NEVER `git add -A`).
+- `status` is free-form TEXT with no CHECK → the new value `merged` does NOT require a schema migration.
 
 ---
 
 ## File Structure
 
-- **Create** `alfredo/deduper.py` — juicio semántico vía LLM. `_cluster` (llamada LLM compartida), `resolve` (dedup por corrida: nuevos vs existentes), `dedupe_existing` (retroactivo). Dataclasses `Update` y `ResolveResult`, excepción `DeduperError`.
-- **Create** `alfredo/deduper_prompt.md` — prompt de clustering conservador.
-- **Create** `tests/test_deduper.py` — tests de `_cluster`, `resolve`, `dedupe_existing` con fakes de `run`.
-- **Modify** `alfredo/store.py` — agregar `update_item_fields` (dispara re-sync) y `mark_merged` (status `merged` + decisión `kind='merge'`).
-- **Modify** `alfredo/schema.sql` — comentario del campo `status` incluye `'merged'`.
-- **Modify** `alfredo/reminders_sync.py` — push loop borra el reminder viejo antes de recrear (re-sync); forward loop borra el reminder de items `merged`.
-- **Modify** `alfredo/cli.py` — `run_pipeline` pasa por `deduper.resolve` (con fallback); nuevo subcomando `dedupe`.
-- **Modify** `tests/test_store.py`, `tests/test_reminders_sync.py`, `tests/test_cli.py` — tests de los cambios.
+- **Create** `alfredo/deduper.py` — semantic judgment via LLM. `_cluster` (shared LLM call), `resolve` (per-run dedup: new vs existing), `dedupe_existing` (retroactive). Dataclasses `Update` and `ResolveResult`, exception `DeduperError`.
+- **Create** `alfredo/deduper_prompt.md` — conservative clustering prompt.
+- **Create** `tests/test_deduper.py` — tests for `_cluster`, `resolve`, `dedupe_existing` with `run` fakes.
+- **Modify** `alfredo/store.py` — add `update_item_fields` (triggers re-sync) and `mark_merged` (status `merged` + decision `kind='merge'`).
+- **Modify** `alfredo/schema.sql` — `status` field comment includes `'merged'`.
+- **Modify** `alfredo/reminders_sync.py` — push loop deletes the old reminder before recreating (re-sync); forward loop deletes the reminder of `merged` items.
+- **Modify** `alfredo/cli.py` — `run_pipeline` goes through `deduper.resolve` (with fallback); new `dedupe` subcommand.
+- **Modify** `tests/test_store.py`, `tests/test_reminders_sync.py`, `tests/test_cli.py` — tests for the changes.
 
 ---
 
@@ -41,20 +41,20 @@
 - Test: `tests/test_store.py`
 
 **Interfaces:**
-- Consumes: `alfredo.db` (conn), tablas `items`/`decisions` del schema existente.
+- Consumes: `alfredo.db` (conn), `items`/`decisions` tables from the existing schema.
 - Produces:
-  - `store.update_item_fields(conn, item_id: int, *, title, detail, due_date, due_time, urgency) -> None` — actualiza campos + pone `reminder_synced_at=NULL` conservando `reminder_id` (dispara re-sync). Commitea.
-  - `store.mark_merged(conn, item_id: int, into_id: int) -> None` — status `merged` + fila en `decisions` (`kind='merge'`, `note='merged_into:<into_id>'`). Commitea.
+  - `store.update_item_fields(conn, item_id: int, *, title, detail, due_date, due_time, urgency) -> None` — updates fields + sets `reminder_synced_at=NULL` keeping `reminder_id` (triggers re-sync). Commits.
+  - `store.mark_merged(conn, item_id: int, into_id: int) -> None` — status `merged` + row in `decisions` (`kind='merge'`, `note='merged_into:<into_id>'`). Commits.
 
 - [ ] **Step 1: Write the failing tests**
 
-En `tests/test_store.py`, agregar al final (reusa los helpers `_setup`/`_cand` ya presentes en el archivo):
+In `tests/test_store.py`, add at the end (reuses the `_setup`/`_cand` helpers already present in the file):
 
 ```python
 def test_update_item_fields_triggers_resync(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.mark_reminder_pushed(conn, iid)
     store.set_reminder_id(conn, iid, "EXT-1")
@@ -64,14 +64,14 @@ def test_update_item_fields_triggers_resync(tmp_db):
         "SELECT title, urgency, reminder_id, reminder_synced_at FROM items WHERE id=?",
         (iid,)).fetchone()
     assert row["title"] == "T2" and row["urgency"] == "high"
-    assert row["reminder_id"] == "EXT-1"          # se conserva
-    assert row["reminder_synced_at"] is None        # re-sync disparado
+    assert row["reminder_id"] == "EXT-1"          # preserved
+    assert row["reminder_synced_at"] is None        # re-sync triggered
 
 
 def test_mark_merged_sets_status_and_decision(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.mark_merged(conn, iid, 42)
     assert conn.execute("SELECT status FROM items WHERE id=?", (iid,)).fetchone()[0] == "merged"
@@ -82,18 +82,18 @@ def test_mark_merged_sets_status_and_decision(tmp_db):
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_store.py::test_update_item_fields_triggers_resync tests/test_store.py::test_mark_merged_sets_status_and_decision -v`
-Expected: FAIL con `AttributeError: module 'alfredo.store' has no attribute 'update_item_fields'`.
+Expected: FAIL with `AttributeError: module 'alfredo.store' has no attribute 'update_item_fields'`.
 
 - [ ] **Step 3: Implement in `alfredo/store.py`**
 
-Agregar estas dos funciones al final del archivo:
+Add these two functions at the end of the file:
 
 ```python
 def update_item_fields(conn, item_id: int, *, title, detail, due_date,
                        due_time, urgency) -> None:
-    """Actualiza campos de un item y dispara re-sync del reminder: pone
-    reminder_synced_at=NULL conservando reminder_id, para que reminders_sync
-    borre el reminder viejo y lo recree (reminders-cli no edita prioridad/fecha)."""
+    """Updates an item's fields and triggers a reminder re-sync: sets
+    reminder_synced_at=NULL keeping reminder_id, so reminders_sync
+    deletes the old reminder and recreates it (reminders-cli can't edit priority/date)."""
     conn.execute(
         "UPDATE items SET title=?, detail=?, due_date=?, due_time=?, urgency=?, "
         "reminder_synced_at=NULL, updated_at=datetime('now') WHERE id=?",
@@ -103,7 +103,7 @@ def update_item_fields(conn, item_id: int, *, title, detail, due_date,
 
 
 def mark_merged(conn, item_id: int, into_id: int) -> None:
-    """Marca un item como absorbido en otro (status 'merged' + decisión auditable)."""
+    """Marks an item as absorbed into another (status 'merged' + auditable decision)."""
     conn.execute(
         "UPDATE items SET status='merged', updated_at=datetime('now') WHERE id=?",
         (item_id,),
@@ -118,7 +118,7 @@ def mark_merged(conn, item_id: int, into_id: int) -> None:
 
 - [ ] **Step 4: Update schema comment in `alfredo/schema.sql`**
 
-Cambiar la línea del campo `status` (línea 17):
+Change the `status` field line (line 17):
 
 ```sql
   status         TEXT NOT NULL,         -- 'pending_review'|'open'|'done'|'dismissed'|'merged'
@@ -127,18 +127,18 @@ Cambiar la línea del campo `status` (línea 17):
 - [ ] **Step 5: Run tests to verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_store.py -v`
-Expected: PASS (todos, incluidos los nuevos).
+Expected: PASS (all, including the new ones).
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add alfredo/store.py alfredo/schema.sql tests/test_store.py
-git commit -m "feat(store): update_item_fields (re-sync) y mark_merged + status merged"
+git commit -m "feat(store): update_item_fields (re-sync) and mark_merged + status merged"
 ```
 
 ---
 
-## Task 2: deduper — módulo, dataclasses, `_cluster` + prompt
+## Task 2: deduper — module, dataclasses, `_cluster` + prompt
 
 **Files:**
 - Create: `alfredo/deduper.py`
@@ -151,11 +151,11 @@ git commit -m "feat(store): update_item_fields (re-sync) y mark_merged + status 
   - `deduper.DeduperError` (Exception).
   - `deduper.Update` dataclass: `item_id:int, title, detail, due_date, due_time, urgency`.
   - `deduper.ResolveResult` dataclass: `new_items: list[Verdict]`, `updates: list[Update]`.
-  - `deduper._cluster(entries: list[dict], *, run) -> list[dict]` — 1 llamada LLM. `entries` = `[{"id","title","detail","due_date","due_time","urgency"}]`. Devuelve grupos de merge `[{"members":[id,...],"title","detail","due_date","due_time","urgency"}]`, solo los de ≥2 miembros. Si `len(entries) < 2`, devuelve `[]` sin llamar al LLM. Lanza `DeduperError` si el envelope trae `is_error`.
+  - `deduper._cluster(entries: list[dict], *, run) -> list[dict]` — 1 LLM call. `entries` = `[{"id","title","detail","due_date","due_time","urgency"}]`. Returns merge groups `[{"members":[id,...],"title","detail","due_date","due_time","urgency"}]`, only those with ≥2 members. If `len(entries) < 2`, returns `[]` without calling the LLM. Raises `DeduperError` if the envelope carries `is_error`.
 
 - [ ] **Step 1: Write the failing tests**
 
-Crear `tests/test_deduper.py`:
+Create `tests/test_deduper.py`:
 
 ```python
 import json
@@ -180,14 +180,14 @@ def _cand(ref, text="t"):
         ts="2026-06-20T10:00:00Z", text=text)
 
 
-def _v(ref, title, kind="accion", urgency="none"):
-    status = "pending_review" if kind == "dudoso" else "open"
+def _v(ref, title, kind="action", urgency="none"):
+    status = "pending_review" if kind == "uncertain" else "open"
     return Verdict(source_ref=ref, kind=kind, status=status, title=title,
                    confidence=0.9, urgency=urgency)
 
 
 def _run_groups(groups):
-    """Fake de claude -p: devuelve los grupos dados envueltos como el classifier."""
+    """Fake of claude -p: returns the given groups wrapped like the classifier."""
     def run(args, **kw):
         return json.dumps({"is_error": False, "result": json.dumps(groups)})
     return run
@@ -228,7 +228,7 @@ def test_cluster_raises_on_error_envelope():
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_deduper.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.deduper'`.
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.deduper'`.
 
 - [ ] **Step 3: Create `alfredo/deduper_prompt.md`**
 
@@ -265,10 +265,10 @@ Acciones:
 - [ ] **Step 4: Create `alfredo/deduper.py`**
 
 ```python
-"""Dedup semántico: colapsa múltiples mensajes sobre la misma acción en un solo item.
+"""Semantic dedup: collapses multiple messages about the same action into a single item.
 
-El juicio de equivalencia lo hace un LLM (claude -p headless, mismo patrón que el
-classifier: detrás del `run` inyectable, strip_anthropic_key, parseo de envelope)."""
+The equivalence judgment is made by an LLM (claude -p headless, same pattern as the
+classifier: behind the injectable `run`, strip_anthropic_key, envelope parsing)."""
 from __future__ import annotations
 
 import json
@@ -281,7 +281,7 @@ from alfredo.shell import run_cmd
 from alfredo.sources.base import Candidate, Runner
 
 _PROMPT = Path(__file__).parent / "deduper_prompt.md"
-_DEDUPE_TIMEOUT = 600  # segundos por llamada
+_DEDUPE_TIMEOUT = 600  # seconds per call
 
 
 class DeduperError(Exception):
@@ -316,7 +316,7 @@ def _format_entry(e: dict) -> str:
 
 
 def _cluster(entries: list[dict], *, run: Runner = run_cmd) -> list[dict]:
-    """Una llamada LLM de clustering semántico. Devuelve solo grupos de 2+ ids."""
+    """A single semantic-clustering LLM call. Returns only groups of 2+ ids."""
     if len(entries) < 2:
         return []
     prompt = _PROMPT.read_text().replace(
@@ -335,18 +335,18 @@ def _cluster(entries: list[dict], *, run: Runner = run_cmd) -> list[dict]:
 - [ ] **Step 5: Run tests to verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_deduper.py -v`
-Expected: PASS (los 4 tests de `_cluster`).
+Expected: PASS (the 4 `_cluster` tests).
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add alfredo/deduper.py alfredo/deduper_prompt.md tests/test_deduper.py
-git commit -m "feat(deduper): módulo + _cluster (LLM) + prompt de clustering conservador"
+git commit -m "feat(deduper): module + _cluster (LLM) + conservative clustering prompt"
 ```
 
 ---
 
-## Task 3: deduper — `resolve` (dedup por corrida)
+## Task 3: deduper — `resolve` (per-run dedup)
 
 **Files:**
 - Modify: `alfredo/deduper.py`
@@ -356,15 +356,15 @@ git commit -m "feat(deduper): módulo + _cluster (LLM) + prompt de clustering co
 - Consumes: `_cluster`, `Update`, `ResolveResult`, `Verdict` (Task 2); `db.get_channel_by_ext`.
 - Produces:
   - `deduper.resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *, run) -> ResolveResult`
-    - Verdicts con `kind != 'accion'` pasan derecho a `new_items`, sin tocar.
-    - Verdicts `accion` se agrupan por canal (vía `cands` para mapear `source_ref → channel_ext_id`); por canal se clusterizan los nuevos + los items `open`/`accion` existentes del canal.
-    - Cluster solo-nuevos → 1 `Verdict` consolidado en `new_items` (campos = lo mejor; `source_ref` = el del representativo).
-    - Cluster con existente(s) → un `Update` al existente representativo; los nuevos se pliegan (no se insertan).
-    - Helpers internos `_group_fields`, `_merged_verdict`, `_update_from` (compartidos con Task 4).
+    - Verdicts with `kind != 'action'` pass straight through to `new_items`, untouched.
+    - `action` verdicts are grouped by channel (via `cands` to map `source_ref → channel_ext_id`); per channel, the new ones + the channel's existing `open`/`action` items are clustered.
+    - New-only cluster → 1 consolidated `Verdict` in `new_items` (fields = the best; `source_ref` = the representative's).
+    - Cluster with existing item(s) → an `Update` to the representative existing item; the new ones are folded in (not inserted).
+    - Internal helpers `_group_fields`, `_merged_verdict`, `_update_from` (shared with Task 4).
 
 - [ ] **Step 1: Write the failing tests**
 
-Agregar a `tests/test_deduper.py`:
+Add to `tests/test_deduper.py`:
 
 ```python
 def test_resolve_merges_new_thread_into_one(tmp_db):
@@ -378,7 +378,7 @@ def test_resolve_merges_new_thread_into_one(tmp_db):
     assert len(res.new_items) == 1
     assert res.new_items[0].title == "Anotarse al kiosco 7mo"
     assert res.new_items[0].urgency == "high"
-    assert res.new_items[0].source_ref == "M0"   # ref del representativo
+    assert res.new_items[0].source_ref == "M0"   # representative's ref
     assert res.updates == []
 
 
@@ -410,25 +410,25 @@ def test_resolve_conservative_keeps_distinct(tmp_db):
 def test_resolve_passthrough_non_accion(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1"), _cand("M2")]
-    verdicts = [_v("M1", "Acto escolar", kind="aviso"),
-                _v("M2", "¿Es para Ramiro?", kind="dudoso")]
+    verdicts = [_v("M1", "Acto escolar", kind="notice"),
+                _v("M2", "¿Es para Ramiro?", kind="uncertain")]
     calls = []
     def run(args, **kw):
         calls.append(1)
         return "{}"
     res = deduper.resolve(conn, cands, verdicts, run=run)
     assert len(res.new_items) == 2
-    assert calls == []   # sin acciones → no se llama al LLM
+    assert calls == []   # no actions → the LLM is not called
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_deduper.py -k resolve -v`
-Expected: FAIL con `AttributeError: module 'alfredo.deduper' has no attribute 'resolve'`.
+Expected: FAIL with `AttributeError: module 'alfredo.deduper' has no attribute 'resolve'`.
 
 - [ ] **Step 3: Implement in `alfredo/deduper.py`**
 
-Agregar (después de `_cluster`):
+Add (after `_cluster`):
 
 ```python
 def _group_fields(group: dict) -> dict:
@@ -442,7 +442,7 @@ def _group_fields(group: dict) -> dict:
 
 
 def _merged_verdict(rep: Verdict, f: dict) -> Verdict:
-    """Verdict consolidado para un cluster nuevo: rep con los mejores campos del grupo."""
+    """Consolidated Verdict for a new cluster: rep with the group's best fields."""
     return replace(
         rep,
         title=f["title"] or rep.title,
@@ -454,7 +454,7 @@ def _merged_verdict(rep: Verdict, f: dict) -> Verdict:
 
 
 def _update_from(survivor, f: dict) -> Update:
-    """Update para un item existente que un mensaje nuevo refresca."""
+    """Update for an existing item that a new message refreshes."""
     return Update(
         item_id=survivor["id"],
         title=f["title"] or survivor["title"],
@@ -468,19 +468,19 @@ def _update_from(survivor, f: dict) -> Update:
 
 def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
             run: Runner = run_cmd) -> ResolveResult:
-    """Dedup por corrida. Agrupa acciones nuevas por canal y las clusteriza contra
-    los items open/accion existentes del canal. Non-accion pasan derecho."""
+    """Per-run dedup. Groups new actions by channel and clusters them against
+    the channel's existing open/action items. Non-action pass straight through."""
     ref_to_channel = {c.source_ref: c.channel_ext_id for c in cands}
-    new_items: list[Verdict] = [v for v in verdicts if v.kind != "accion"]
+    new_items: list[Verdict] = [v for v in verdicts if v.kind != "action"]
     updates: list[Update] = []
 
     by_channel: dict[str, list[Verdict]] = {}
     for v in verdicts:
-        if v.kind != "accion":
+        if v.kind != "action":
             continue
         ext = ref_to_channel.get(v.source_ref)
         if ext is None:
-            new_items.append(v)   # canal desconocido → pasa derecho
+            new_items.append(v)   # unknown channel → passes straight through
             continue
         by_channel.setdefault(ext, []).append(v)
 
@@ -490,7 +490,7 @@ def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
         if channel is not None:
             existing = conn.execute(
                 "SELECT id, title, detail, due_date, due_time, urgency FROM items "
-                "WHERE channel_id=? AND status='open' AND kind='accion'",
+                "WHERE channel_id=? AND status='open' AND kind='action'",
                 (channel["id"],),
             ).fetchall()
 
@@ -516,7 +516,7 @@ def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
             m_new = [m for m in members if m in new_by_id]
             m_exist = [m for m in members if m in exist_by_id]
             if not m_new:
-                continue   # grupo solo-existentes → lo maneja dedupe_existing
+                continue   # existing-only group → handled by dedupe_existing
             f = _group_fields(g)
             if m_exist:
                 updates.append(_update_from(exist_by_id[m_exist[0]], f))
@@ -534,18 +534,18 @@ def resolve(conn, cands: list[Candidate], verdicts: list[Verdict], *,
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_deduper.py -v`
-Expected: PASS (todos: `_cluster` + `resolve`).
+Expected: PASS (all: `_cluster` + `resolve`).
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add alfredo/deduper.py tests/test_deduper.py
-git commit -m "feat(deduper): resolve — dedup por corrida (nuevos vs existentes por canal)"
+git commit -m "feat(deduper): resolve — per-run dedup (new vs existing, per channel)"
 ```
 
 ---
 
-## Task 4: deduper — `dedupe_existing` (limpieza retroactiva)
+## Task 4: deduper — `dedupe_existing` (retroactive cleanup)
 
 **Files:**
 - Modify: `alfredo/deduper.py`
@@ -554,11 +554,11 @@ git commit -m "feat(deduper): resolve — dedup por corrida (nuevos vs existente
 **Interfaces:**
 - Consumes: `_cluster`, `_group_fields` (Tasks 2–3); `store.update_item_fields`, `store.mark_merged` (Task 1).
 - Produces:
-  - `deduper.dedupe_existing(conn, *, run) -> int` — por canal, clusteriza los items `open`/`accion` actuales entre sí. Cada cluster de ≥2: sobreviviente = el de menor `id` (más viejo), consolida sus campos vía `update_item_fields`, marca los otros `merged`. Devuelve cuántos mergeó.
+  - `deduper.dedupe_existing(conn, *, run) -> int` — per channel, clusters the current `open`/`action` items against each other. Each cluster of ≥2: survivor = the one with the lowest `id` (oldest), consolidates its fields via `update_item_fields`, marks the others `merged`. Returns how many it merged.
 
 - [ ] **Step 1: Write the failing test**
 
-Agregar a `tests/test_deduper.py`:
+Add to `tests/test_deduper.py`:
 
 ```python
 def test_dedupe_existing_merges_cluster(tmp_db):
@@ -591,24 +591,24 @@ def test_dedupe_existing_no_op_when_distinct(tmp_db):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/bin/python -m pytest tests/test_deduper.py -k dedupe_existing -v`
-Expected: FAIL con `AttributeError: module 'alfredo.deduper' has no attribute 'dedupe_existing'`.
+Expected: FAIL with `AttributeError: module 'alfredo.deduper' has no attribute 'dedupe_existing'`.
 
 - [ ] **Step 3: Implement in `alfredo/deduper.py`**
 
-Agregar al final:
+Add at the end:
 
 ```python
 def dedupe_existing(conn, *, run: Runner = run_cmd) -> int:
-    """Limpieza retroactiva: clusteriza los items open/accion existentes por canal.
-    Cada cluster de >1 colapsa en el de menor id (sobreviviente); el resto → 'merged'."""
+    """Retroactive cleanup: clusters the existing open/action items per channel.
+    Each cluster of >1 collapses into the one with the lowest id (survivor); the rest → 'merged'."""
     merged = 0
     channel_ids = [r["channel_id"] for r in conn.execute(
-        "SELECT DISTINCT channel_id FROM items WHERE status='open' AND kind='accion'"
+        "SELECT DISTINCT channel_id FROM items WHERE status='open' AND kind='action'"
     ).fetchall()]
     for cid in channel_ids:
         rows = conn.execute(
             "SELECT id, title, detail, due_date, due_time, urgency FROM items "
-            "WHERE channel_id=? AND status='open' AND kind='accion' ORDER BY id",
+            "WHERE channel_id=? AND status='open' AND kind='action' ORDER BY id",
             (cid,),
         ).fetchall()
         if len(rows) < 2:
@@ -621,7 +621,7 @@ def dedupe_existing(conn, *, run: Runner = run_cmd) -> int:
             members = [m for m in g.get("members", []) if m in by_id]
             if len(members) < 2:
                 continue
-            members.sort(key=lambda m: by_id[m]["id"])   # sobreviviente = más viejo
+            members.sort(key=lambda m: by_id[m]["id"])   # survivor = oldest
             survivor = by_id[members[0]]
             f = _group_fields(g)
             store.update_item_fields(
@@ -641,18 +641,18 @@ def dedupe_existing(conn, *, run: Runner = run_cmd) -> int:
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_deduper.py -v`
-Expected: PASS (todos).
+Expected: PASS (all).
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add alfredo/deduper.py tests/test_deduper.py
-git commit -m "feat(deduper): dedupe_existing — limpieza retroactiva por canal"
+git commit -m "feat(deduper): dedupe_existing — retroactive cleanup per channel"
 ```
 
 ---
 
-## Task 5: reminders_sync — re-sync (delete+recreate) + forward de `merged`
+## Task 5: reminders_sync — re-sync (delete+recreate) + forward of `merged`
 
 **Files:**
 - Modify: `alfredo/reminders_sync.py:48-77`
@@ -660,13 +660,13 @@ git commit -m "feat(deduper): dedupe_existing — limpieza retroactiva por canal
 
 **Interfaces:**
 - Consumes: `reminders.delete_reminder`, `reminders.add_reminder`; `store.set_reminder_id`, `store.mark_reminder_pushed`; `build_notes`.
-- Produces: `reminders_sync.sync(conn, *, run) -> dict` (firma sin cambios), con dos comportamientos nuevos:
-  - **Push (re-sync):** para un item `open`/`accion` con `reminder_synced_at IS NULL` que YA tiene `reminder_id` (vino de un update), borra el reminder viejo y pone `reminder_id=NULL` antes de recrear.
-  - **Forward:** items `merged` (además de `dismissed`) con reminder vivo → `delete_reminder`.
+- Produces: `reminders_sync.sync(conn, *, run) -> dict` (signature unchanged), with two new behaviors:
+  - **Push (re-sync):** for an `open`/`action` item with `reminder_synced_at IS NULL` that ALREADY has a `reminder_id` (came from an update), deletes the old reminder and sets `reminder_id=NULL` before recreating.
+  - **Forward:** `merged` items (in addition to `dismissed`) with a live reminder → `delete_reminder`.
 
 - [ ] **Step 1: Write the failing tests**
 
-Agregar a `tests/test_reminders_sync.py` (reusa `_setup`, `_accion`, `make_run`):
+Add to `tests/test_reminders_sync.py` (reuses `_setup`, `_accion`, `make_run`):
 
 ```python
 def test_sync_resync_updated_item_deletes_old_and_recreates(tmp_db):
@@ -674,17 +674,17 @@ def test_sync_resync_updated_item_deletes_old_and_recreates(tmp_db):
     iid = _accion(conn, "M1", "Pagar cuota")
     store.mark_reminder_pushed(conn, iid)
     store.set_reminder_id(conn, iid, "OLD")
-    # update dispara re-sync: synced_at NULL, reminder_id conservado ("OLD")
+    # update triggers re-sync: synced_at NULL, reminder_id preserved ("OLD")
     store.update_item_fields(conn, iid, title="Pagar cuota marzo", detail=None,
                              due_date=None, due_time=None, urgency="high")
     calls = []
     reminders_sync.sync(conn, run=make_run("[]", calls))
-    assert any("delete" in c and "OLD" in c for c in calls)   # borró el viejo
-    assert any("add" in c for c in calls)                       # recreó
+    assert any("delete" in c and "OLD" in c for c in calls)   # deleted the old one
+    assert any("add" in c for c in calls)                       # recreated
     row = conn.execute("SELECT reminder_synced_at, reminder_id FROM items WHERE id=?",
                        (iid,)).fetchone()
-    assert row["reminder_synced_at"] is not None                 # re-pusheado
-    assert row["reminder_id"] is None                            # viejo limpiado
+    assert row["reminder_synced_at"] is not None                 # re-pushed
+    assert row["reminder_id"] is None                            # old one cleared
 
 
 def test_sync_deletes_merged_reminder(tmp_db):
@@ -702,14 +702,14 @@ def test_sync_deletes_merged_reminder(tmp_db):
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_reminders_sync.py::test_sync_resync_updated_item_deletes_old_and_recreates tests/test_reminders_sync.py::test_sync_deletes_merged_reminder -v`
-Expected: FAIL (el re-sync no borra `OLD` → assert delete falla; merged no se borra → assert delete falla).
+Expected: FAIL (the re-sync doesn't delete `OLD` → the delete assert fails; merged isn't deleted → the delete assert fails).
 
 - [ ] **Step 3: Implement in `alfredo/reminders_sync.py`**
 
-Reemplazar el bloque del forward loop (líneas ~48-59) para incluir `merged`:
+Replace the forward loop block (lines ~48-59) to include `merged`:
 
 ```python
-    # Forward de acciones por CLI: items done/dismissed/merged cuyo reminder sigue vivo.
+    # Forward of CLI actions: done/dismissed/merged items whose reminder is still live.
     for row in conn.execute(
         "SELECT id, status FROM items "
         "WHERE status IN ('done','dismissed','merged') AND reminder_synced_at IS NOT NULL"
@@ -723,16 +723,16 @@ Reemplazar el bloque del forward loop (líneas ~48-59) para incluir `merged`:
             reminders.delete_reminder(rem["external_id"], run=run)
 ```
 
-Reemplazar el bloque del push loop (líneas ~61-77) para borrar el reminder viejo antes de recrear:
+Replace the push loop block (lines ~61-77) to delete the old reminder before recreating:
 
 ```python
-    # Push (forward): acciones open sin sincronizar. Si ya tienen reminder_id (vino de
-    # un update), se borra el reminder viejo y se recrea (reminders-cli no edita prio/fecha).
+    # Push (forward): open actions not yet synced. If they already have a reminder_id (came
+    # from an update), the old reminder is deleted and recreated (reminders-cli can't edit priority/date).
     for row in conn.execute(
         "SELECT i.id, i.title, i.detail, i.due_date, i.due_time, i.urgency, "
         "       i.reminder_id, c.name AS channel "
         "FROM items i JOIN channels c ON c.id = i.channel_id "
-        "WHERE i.status='open' AND i.kind='accion' AND i.reminder_synced_at IS NULL"
+        "WHERE i.status='open' AND i.kind='action' AND i.reminder_synced_at IS NULL"
     ).fetchall():
         if row["reminder_id"]:
             reminders.delete_reminder(row["reminder_id"], run=run)
@@ -752,18 +752,18 @@ Reemplazar el bloque del push loop (líneas ~61-77) para borrar el reminder viej
 - [ ] **Step 4: Run the full reminders_sync suite**
 
 Run: `.venv/bin/python -m pytest tests/test_reminders_sync.py -v`
-Expected: PASS (los nuevos + los 8 existentes; `test_sync_pushes_open_accion` sigue verde porque el item nuevo no tiene `reminder_id`).
+Expected: PASS (the new ones + the 8 existing ones; `test_sync_pushes_open_accion` stays green because the new item has no `reminder_id`).
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add alfredo/reminders_sync.py tests/test_reminders_sync.py
-git commit -m "feat(reminders_sync): re-sync (delete+recreate) en updates + forward de merged"
+git commit -m "feat(reminders_sync): re-sync (delete+recreate) on updates + forward of merged"
 ```
 
 ---
 
-## Task 6: cli — `run_pipeline` con dedup + comando `dedupe`
+## Task 6: cli — `run_pipeline` with dedup + `dedupe` command
 
 **Files:**
 - Modify: `alfredo/cli.py`
@@ -772,12 +772,12 @@ git commit -m "feat(reminders_sync): re-sync (delete+recreate) en updates + forw
 **Interfaces:**
 - Consumes: `deduper.resolve`, `deduper.ResolveResult`, `deduper.dedupe_existing` (Tasks 2–4); `store.apply_verdicts`, `store.update_item_fields` (Task 1); `reminders_sync.sync`.
 - Produces:
-  - `run_pipeline` ahora pasa por `deduper.resolve` entre `classify` y el store, envuelto en try/except (si falla → `ResolveResult(new_items=verdicts, updates=[])`, degradación sin crash). Return dict sin cambios de forma (`candidates`, `items`, `reminders`, `notified`).
-  - Subcomando `alfredo dedupe`: corre `deduper.dedupe_existing` + `reminders_sync.sync` (con try/except), imprime `mergeados=<n> reminders=<dict>`.
+  - `run_pipeline` now goes through `deduper.resolve` between `classify` and the store, wrapped in try/except (if it fails → `ResolveResult(new_items=verdicts, updates=[])`, degrade without crashing). Return dict shape unchanged (`candidates`, `items`, `reminders`, `notified`).
+  - `alfredo dedupe` subcommand: runs `deduper.dedupe_existing` + `reminders_sync.sync` (with try/except), prints `mergeados=<n> reminders=<dict>`.
 
 - [ ] **Step 1: Write the failing tests**
 
-Agregar a `tests/test_cli.py` (ya importa `cli`, `db`, `datetime`, `load_fixture`):
+Add to `tests/test_cli.py` (already imports `cli`, `db`, `datetime`, `load_fixture`):
 
 ```python
 def test_run_pipeline_isolates_deduper_failure(tmp_db, monkeypatch):
@@ -808,7 +808,7 @@ def test_run_pipeline_isolates_deduper_failure(tmp_db, monkeypatch):
             return ""
         return "{}"
 
-    # deduper revienta → cae a insertar los verdicts sin dedup, no crashea.
+    # deduper blows up → falls back to inserting the verdicts without dedup, no crash.
     res = cli.run_pipeline(conn, run=run, now=datetime(2026, 6, 21, tzinfo=timezone.utc))
     assert res["items"] >= 1
 
@@ -826,11 +826,11 @@ def test_main_dedupe_runs(tmp_db, monkeypatch, capsys):
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_cli.py::test_run_pipeline_isolates_deduper_failure tests/test_cli.py::test_main_dedupe_runs -v`
-Expected: FAIL (`cli.deduper` no existe / subcomando `dedupe` no registrado).
+Expected: FAIL (`cli.deduper` doesn't exist / `dedupe` subcommand not registered).
 
 - [ ] **Step 3: Add deduper import in `alfredo/cli.py`**
 
-Cambiar la línea de import (línea 8):
+Change the import line (line 8):
 
 ```python
 from alfredo import classifier, collector, db, deduper, discovery, notifier, reminders_sync, store
@@ -838,13 +838,13 @@ from alfredo import classifier, collector, db, deduper, discovery, notifier, rem
 
 - [ ] **Step 4: Wire `deduper.resolve` into `run_pipeline`**
 
-Reemplazar las líneas del store en `run_pipeline` (líneas ~23-25):
+Replace the store lines in `run_pipeline` (lines ~23-25):
 
 ```python
     verdicts = classifier.classify(cands, today=today, dismissed_hints=hints, run=run)
     try:
         result = deduper.resolve(conn, cands, verdicts, run=run)
-    except Exception as e:   # dedup falla → degradar a insertar sin dedup, no crashear
+    except Exception as e:   # dedup fails → degrade to inserting without dedup, don't crash
         print(f"deduper falló, insertando sin dedup: {e}", file=sys.stderr)
         result = deduper.ResolveResult(new_items=verdicts, updates=[])
     res = store.apply_verdicts(conn, cands, result.new_items)
@@ -856,7 +856,7 @@ Reemplazar las líneas del store en `run_pipeline` (líneas ~23-25):
 
 - [ ] **Step 5: Add `_cmd_dedupe` and register the subcommand**
 
-Agregar la función (después de `_cmd_item`):
+Add the function (after `_cmd_item`):
 
 ```python
 def _cmd_dedupe(args) -> int:
@@ -872,7 +872,7 @@ def _cmd_dedupe(args) -> int:
     return 0
 ```
 
-Registrar el parser en `main` (después del bloque `pit` del subcomando `item`):
+Register the parser in `main` (after the `pit` block of the `item` subcommand):
 
 ```python
     pdd = sub.add_parser("dedupe", help="dedup retroactivo de items abiertos")
@@ -882,13 +882,13 @@ Registrar el parser en `main` (después del bloque `pit` del subcomando `item`):
 - [ ] **Step 6: Run the full suite**
 
 Run: `.venv/bin/python -m pytest -q`
-Expected: PASS (los 68 previos + los nuevos de Fase 3). `test_run_pipeline_end_to_end` sigue verde: el fake devuelve el envelope del classifier también para la llamada del deduper, cuyo `result` no trae `members` → `_cluster` devuelve `[]` → todos los verdicts pasan derecho.
+Expected: PASS (the 68 previous ones + the new Phase 3 ones). `test_run_pipeline_end_to_end` stays green: the fake returns the classifier envelope for the deduper call too, whose `result` carries no `members` → `_cluster` returns `[]` → all verdicts pass straight through.
 
 - [ ] **Step 7: Commit**
 
 ```bash
 git add alfredo/cli.py tests/test_cli.py
-git commit -m "feat(cli): run_pipeline pasa por deduper.resolve (con fallback) + comando dedupe"
+git commit -m "feat(cli): run_pipeline goes through deduper.resolve (with fallback) + dedupe command"
 ```
 
 ---
@@ -900,21 +900,21 @@ git commit -m "feat(cli): run_pipeline pasa por deduper.resolve (con fallback) +
 | Spec | Task |
 |------|------|
 | §3.1 `deduper.py`: `resolve`, `dedupe_existing`, `_cluster` + prompt | Tasks 2, 3, 4 |
-| §3.2 flujo `classify → resolve → store → sync → notify` con try/except | Task 6 |
-| §3.3 estado `merged` + decisión `kind='merge'` (`merged_into:<id>`) | Task 1 |
-| §3.3 `update_item_fields` (synced_at NULL, conserva reminder_id) | Task 1 |
+| §3.2 `classify → resolve → store → sync → notify` flow with try/except | Task 6 |
+| §3.3 `merged` status + `kind='merge'` decision (`merged_into:<id>`) | Task 1 |
+| §3.3 `update_item_fields` (synced_at NULL, preserves reminder_id) | Task 1 |
 | §3.3 `mark_merged` | Task 1 |
-| §3.4 reminders_sync re-sync (delete+recreate) + forward de `merged` | Task 5 |
-| §3.5 CLI `alfredo dedupe`; `run` sin cambios de interfaz | Task 6 |
-| §5 conservador (solo ≥2 claros, accion-only, por canal, nunca cross-kind) | prompt (Task 2) + `resolve`/`dedupe_existing` filtran kind/canal |
-| §6 testing (8 casos) | cubiertos en Tasks 1–6 |
+| §3.4 reminders_sync re-sync (delete+recreate) + forward of `merged` | Task 5 |
+| §3.5 CLI `alfredo dedupe`; `run` with no interface changes | Task 6 |
+| §5 conservative (only clear ≥2, action-only, per channel, never cross-kind) | prompt (Task 2) + `resolve`/`dedupe_existing` filter by kind/channel |
+| §6 testing (8 cases) | covered in Tasks 1–6 |
 
-Sin gaps. `alfredo items --status merged` ya funciona con el `_cmd_items` existente (filtro genérico por status) — sin cambio necesario.
+No gaps. `alfredo items --status merged` already works with the existing `_cmd_items` (generic status filter) — no change needed.
 
-**2. Placeholder scan:** sin TODO/TBD/"manejar edge cases"; todo el código está completo e inline.
+**2. Placeholder scan:** no TODO/TBD/"handle edge cases"; all the code is complete and inline.
 
-**3. Type consistency:** `_cluster(entries, *, run) -> list[dict]` con `members`/`title`/`detail`/`due_date`/`due_time`/`urgency`; `_group_fields` produce ese dict; `_merged_verdict`/`_update_from` lo consumen; `Update(item_id, title, detail, due_date, due_time, urgency)` consistente con su uso en `run_pipeline` (`store.update_item_fields(... title=, detail=, due_date=, due_time=, urgency=)`); `ResolveResult(new_items, updates)`. `dedupe_existing(conn, *, run) -> int`. Firmas coinciden entre tasks.
+**3. Type consistency:** `_cluster(entries, *, run) -> list[dict]` with `members`/`title`/`detail`/`due_date`/`due_time`/`urgency`; `_group_fields` produces that dict; `_merged_verdict`/`_update_from` consume it; `Update(item_id, title, detail, due_date, due_time, urgency)` consistent with its use in `run_pipeline` (`store.update_item_fields(... title=, detail=, due_date=, due_time=, urgency=)`); `ResolveResult(new_items, updates)`. `dedupe_existing(conn, *, run) -> int`. Signatures match across tasks.
 
-**Nota de migración:** `status='merged'` no requiere migración (columna TEXT libre, sin CHECK). `db._migrate` no cambia.
+**Migration note:** `status='merged'` requires no migration (free-form TEXT column, no CHECK). `db._migrate` does not change.
 
-**Cierre de fase (post-merge, manual):** correr `alfredo dedupe` una vez para limpiar los ~9 dupes actuales de la lista "Alfredo" antes/después de mergear a main.
+**Phase closeout (post-merge, manual):** run `alfredo dedupe` once to clean up the ~9 current dupes in the "Alfredo" list before/after merging to main.

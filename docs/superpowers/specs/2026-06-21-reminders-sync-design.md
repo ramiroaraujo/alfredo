@@ -1,103 +1,103 @@
-# Alfredo — Reminders Sync (Fase 2) — Diseño
+# Alfredo — Reminders Sync (Phase 2) — Design
 
-> Integrar la salida de action items de Alfredo con **Mac Reminders**: una lista dedicada
-> "Alfredo" con sync **two-way**, urgencia como prioridad. Reemplaza el push de acciones por
-> WhatsApp (que queda solo para "a revisar"). Doc de diseño; el plan de implementación va aparte.
-> Fecha: 2026-06-21. Decisiones tomadas en sesión de brainstorming con el usuario.
+> Integrate Alfredo's action-item output with **Mac Reminders**: a dedicated
+> "Alfredo" list with **two-way** sync, urgency as priority. Replaces pushing actions over
+> WhatsApp (which is left only for "to review"). Design doc; the implementation plan is separate.
+> Date: 2026-06-21. Decisions made in a brainstorming session with the user.
 
-## 1. Objetivo
+## 1. Objective
 
-Que los **action items** (`kind=accion`, `status=open`) de Alfredo aparezcan automáticamente en una
-lista dedicada de Mac Reminders, con fecha y nivel de urgencia, y que **completar/borrar** un reminder
-ahí se refleje de vuelta en Alfredo (SQLite sigue siendo source of truth). Es la evolución del paso
-`notifier` y del seam del handoff "avisos con fecha → eventos".
+Have Alfredo's **action items** (`kind=action`, `status=open`) automatically show up in a
+dedicated Mac Reminders list, with a date and urgency level, and have **completing/deleting** a reminder
+there reflect back into Alfredo (SQLite remains the source of truth). It is the evolution of the
+`notifier` step and of the handoff seam "dated notices → events".
 
-## 2. Decisiones tomadas (locked)
+## 2. Decisions made (locked)
 
-| # | Decisión | Elección |
-|---|----------|----------|
-| Qué se sincroniza | scope a Reminders | **Solo `accion` (open).** Avisos → futuro calendario; dudosos → cola de revisión (WhatsApp/DB). |
-| Lista | dedicada vs base | **Lista dedicada "Alfredo"** (no la default "Recordatorios"), creada por código. |
-| Dirección | one-way vs two-way | **Two-way**: completar reminder → item `done`; borrar reminder → item `dismissed`. Reminders es interfaz de trabajo real. |
-| Tooling | osascript / EventKit / CLI | **reminders-cli** (`keith/reminders-cli`). Verificado que soporta todo: `new-list`, `add --priority --due-date --notes`, `show --format json --include-completed` (emite `externalId`, `isCompleted`, etc.), `complete`/`delete` por **externalId**. |
-| Urgencia | mecánica vs LLM | **La juzga el classifier** (campo nuevo `urgency`: none/low/medium/high) → `--priority`. |
-| Nota WhatsApp | rol tras Reminders | **Solo "a revisar"**: cuenta `pending_review` (dudosos) + avisos con fecha próxima. Las acciones ya no van por WhatsApp. |
+| # | Decision | Choice |
+|---|----------|--------|
+| What gets synced | scope to Reminders | **Only `action` (open).** Notices → future calendar; uncertain → review queue (WhatsApp/DB). |
+| List | dedicated vs base | **Dedicated list "Alfredo"** (not the default "Reminders"), created by code. |
+| Direction | one-way vs two-way | **Two-way**: complete reminder → item `done`; delete reminder → item `dismissed`. Reminders is the real work interface. |
+| Tooling | osascript / EventKit / CLI | **reminders-cli** (`keith/reminders-cli`). Verified it supports everything: `new-list`, `add --priority --due-date --notes`, `show --format json --include-completed` (emits `externalId`, `isCompleted`, etc.), `complete`/`delete` by **externalId**. |
+| Urgency | mechanical vs LLM | **Judged by the classifier** (new field `urgency`: none/low/medium/high) → `--priority`. |
+| WhatsApp note | role after Reminders | **Only "to review"**: counts `pending_review` (uncertain) + notices with an upcoming date. Actions no longer go over WhatsApp. |
 
-Puntos abiertos resueltos con default (revisables): marcador `[alfredo:<id>]` al pie de las notas del
-reminder (visible, aceptable); push sin orden especial (por id); los items ya clasificados sin `urgency`
-(13 del seed) van con prioridad `none`, sin re-clasificar (YAGNI).
+Open points resolved with a default (revisable): `[alfredo:<id>]` marker at the foot of the reminder's
+notes (visible, acceptable); push with no special ordering (by id); the already-classified items without `urgency`
+(the 13 from the seed) go with priority `none`, without re-classifying (YAGNI).
 
-## 3. Arquitectura
+## 3. Architecture
 
-Paso nuevo `reminders_sync` en el pipeline, después de `store` y antes (o en vez) del push de acciones del
+New `reminders_sync` step in the pipeline, after `store` and before (or instead of) the action push in the
 `notifier`:
 
 ```
 discover → collect → classify (+urgency) → store (+urgency)
   → reminders_sync (ensure_list · reconcile · forward-CLI · push)
-  → notify (WhatsApp: solo dudosos + avisos con fecha próxima)
+  → notify (WhatsApp: only uncertain + notices with an upcoming date)
 ```
 
-### 3.1 Módulo `alfredo/reminders.py`
+### 3.1 Module `alfredo/reminders.py`
 
-Única responsabilidad: hablar con `reminders` (CLI) detrás del `run` inyectable (igual que wacli/gws →
-testeable con fakes, sin tocar la app real). Interfaz:
+Single responsibility: talk to `reminders` (CLI) behind the injectable `run` (just like wacli/gws →
+testable with fakes, without touching the real app). Interface:
 
 - `LIST_NAME = "Alfredo"`
-- `ensure_list(*, run) -> None` — si "Alfredo" no está en `reminders show-lists`, corre `reminders new-list "Alfredo"`. Idempotente.
-- `add_reminder(*, title, notes, due_date, due_time, priority, run) -> None` — `reminders add "Alfredo" "<title>" --notes "<notes>"` + `--due-date "<fecha>"` si hay + `--priority <none|low|medium|high>`. (Nota: `add` no devuelve el externalId; el mapeo se resuelve por marcador en notas, ver §3.3.)
-- `list_reminders(*, run) -> list[dict]` — `reminders show "Alfredo" --format json --include-completed` → parsea a `[{external_id, is_completed, notes, title}]` (campos `externalId`/`isCompleted`/`notes` del JSON).
+- `ensure_list(*, run) -> None` — if "Alfredo" is not in `reminders show-lists`, run `reminders new-list "Alfredo"`. Idempotent.
+- `add_reminder(*, title, notes, due_date, due_time, priority, run) -> None` — `reminders add "Alfredo" "<title>" --notes "<notes>"` + `--due-date "<date>"` if present + `--priority <none|low|medium|high>`. (Note: `add` does not return the externalId; the mapping is resolved by a marker in the notes, see §3.3.)
+- `list_reminders(*, run) -> list[dict]` — `reminders show "Alfredo" --format json --include-completed` → parses to `[{external_id, is_completed, notes, title}]` (the `externalId`/`isCompleted`/`notes` fields from the JSON).
 - `complete_reminder(external_id, *, run) -> None` — `reminders complete "Alfredo" <external_id>`.
 - `delete_reminder(external_id, *, run) -> None` — `reminders delete "Alfredo" <external_id>`.
 
-`run` por defecto = `alfredo.shell.run_cmd` (sin `strip_anthropic_key`). Binario configurable
+`run` defaults to `alfredo.shell.run_cmd` (without `strip_anthropic_key`). Configurable binary
 `config.REMINDERS_BIN = os.environ.get("ALFREDO_REMINDERS_BIN", "reminders")`.
 
-### 3.2 Cambios de datos (migración idempotente)
+### 3.2 Data changes (idempotent migration)
 
-`db.init_db` corre, además del `schema.sql`, una migración que agrega columnas a `items` si faltan
-(chequeando `PRAGMA table_info(items)`):
+`db.init_db` runs, in addition to `schema.sql`, a migration that adds columns to `items` if they are missing
+(checking `PRAGMA table_info(items)`):
 
-- `reminder_id TEXT` — el `externalId` del reminder (NULL hasta conocerlo).
-- `reminder_synced_at TEXT` — timestamp del primer push (NULL = no pusheado).
-- `urgency TEXT` — `none|low|medium|high` (del classifier; NULL en items viejos → tratado como `none`).
+- `reminder_id TEXT` — the reminder's `externalId` (NULL until known).
+- `reminder_synced_at TEXT` — timestamp of the first push (NULL = not pushed).
+- `urgency TEXT` — `none|low|medium|high` (from the classifier; NULL on old items → treated as `none`).
 
-El classifier suma `urgency` a la rúbrica (`classifier_prompt.md`), al `Verdict` (campo `urgency: str = "none"`)
-y al mapeo en `_classify_chunk`. `store.apply_verdicts` persiste `urgency`.
+The classifier adds `urgency` to the rubric (`classifier_prompt.md`), to the `Verdict` (field `urgency: str = "none"`)
+and to the mapping in `_classify_chunk`. `store.apply_verdicts` persists `urgency`.
 
-### 3.3 Mapeo item ↔ reminder (clave del two-way)
+### 3.3 Mapping item ↔ reminder (key to the two-way)
 
-`reminders add` no devuelve el externalId del reminder creado. Para mapear de forma robusta (sobrevive a
-reordenar/editar en Reminders), **se embebe un marcador en las notas**:
+`reminders add` does not return the created reminder's externalId. To map robustly (survives
+reordering/editing in Reminders), **a marker is embedded in the notes**:
 
 ```
-notes = "<detalle>\n\nvía <canal>\n[alfredo:<item_id>]"
+notes = "<detail>\n\nvía <channel>\n[alfredo:<item_id>]"
 ```
 
-En `list_reminders`, de cada reminder se parsea `[alfredo:<id>]` de `notes` → mapa
-`item_id → {external_id, is_completed}`. Esto da todo lo necesario sin depender del valor de retorno de `add`.
-La primera vez que se ve un reminder de un item, se backfillea `items.reminder_id` con su `external_id`
-(para forward ops sin re-show).
+In `list_reminders`, from each reminder we parse `[alfredo:<id>]` out of `notes` → a map
+`item_id → {external_id, is_completed}`. This gives everything needed without depending on the return value of `add`.
+The first time a reminder for an item is seen, `items.reminder_id` is backfilled with its `external_id`
+(for forward ops without a re-show).
 
-### 3.4 Lógica de `reminders_sync(conn, *, run)`
+### 3.4 Logic of `reminders_sync(conn, *, run)`
 
 1. **`ensure_list(run=run)`**.
-2. **`mapa = list_reminders(run=run)`** indexado por `item_id` (del marcador).
-3. **Reconcile (reverse)** — para cada item con `reminder_synced_at IS NOT NULL` y `status='open'`:
-   - en `mapa` y `is_completed` → `store.mark_item(item_id, "done")`.
-   - **no** en `mapa` (borrado en Reminders) → `store.mark_item(item_id, "dismissed")`.
-   - en `mapa` sin completar → nada (y backfill `reminder_id` si faltaba).
-4. **Forward de acciones por CLI** — para cada item `status='done'` o `'dismissed'` que tenga `reminder_id`
-   y siga apareciendo en `mapa` sin reflejar: `done` → `complete_reminder`; `dismissed` → `delete_reminder`.
-5. **Push (forward)** — para cada item `status='open'`, `kind='accion'`, `reminder_synced_at IS NULL`:
-   `add_reminder(...)` con título/notas/fecha/prioridad; setear `reminder_synced_at = now`.
+2. **`map = list_reminders(run=run)`** indexed by `item_id` (from the marker).
+3. **Reconcile (reverse)** — for each item with `reminder_synced_at IS NOT NULL` and `status='open'`:
+   - in `map` and `is_completed` → `store.mark_item(item_id, "done")`.
+   - **not** in `map` (deleted in Reminders) → `store.mark_item(item_id, "dismissed")`.
+   - in `map` and not completed → nothing (and backfill `reminder_id` if it was missing).
+4. **Forward of actions via CLI** — for each item `status='done'` or `'dismissed'` that has a `reminder_id`
+   and still shows up in `map` without being reflected: `done` → `complete_reminder`; `dismissed` → `delete_reminder`.
+5. **Push (forward)** — for each item `status='open'`, `kind='action'`, `reminder_synced_at IS NULL`:
+   `add_reminder(...)` with title/notes/date/priority; set `reminder_synced_at = now`.
 
-Orden: reconcile antes que push (no re-pushear lo recién reconciliado). El push solo toca items sin
-`reminder_synced_at`, así que es idempotente entre corridas.
+Order: reconcile before push (so we don't re-push what was just reconciled). The push only touches items without
+`reminder_synced_at`, so it is idempotent across runs.
 
-### 3.5 Urgencia → prioridad
+### 3.5 Urgency → priority
 
-`urgency` del classifier → flag `--priority` de reminders-cli (acepta `none|low|medium|high` directo):
+The classifier's `urgency` → reminders-cli's `--priority` flag (accepts `none|low|medium|high` directly):
 
 | urgency | --priority |
 |---|---|
@@ -106,59 +106,59 @@ Orden: reconcile antes que push (no re-pushear lo recién reconciliado). El push
 | low | low |
 | none / NULL | none |
 
-### 3.6 Contenido del reminder
+### 3.6 Reminder contents
 
 - **title** = `item.title`.
-- **notes** = `item.detail` (si hay) + línea `vía <channel.name>` + línea `[alfredo:<item_id>]`.
-- **due-date** = `item.due_date` + `item.due_time` si está (formato que acepta reminders-cli, ej. `"2026-06-25 09:00"`); sin fecha → sin `--due-date`.
-- **priority** = de `urgency` (§3.5).
+- **notes** = `item.detail` (if present) + a `vía <channel.name>` line + a `[alfredo:<item_id>]` line.
+- **due-date** = `item.due_date` + `item.due_time` if present (a format reminders-cli accepts, e.g. `"2026-06-25 09:00"`); no date → no `--due-date`.
+- **priority** = from `urgency` (§3.5).
 
-### 3.7 Cambio en `notifier`
+### 3.7 Change in `notifier`
 
-`build_digest` deja de contar acciones; ahora solo: `pending_review` (dudosos) + items `aviso` `open` con
-`due_date` dentro de `DUE_SOON_DAYS`. Si ambos son cero → None (no manda nota). Ej:
-`📋 3 para revisar · 1 aviso vence pronto (Acto fin de año)`.
+`build_digest` stops counting actions; now it only counts: `pending_review` (uncertain) + `notice` items that are `open` with
+a `due_date` within `DUE_SOON_DAYS`. If both are zero → None (sends no note). E.g.:
+`📋 3 to review · 1 notice due soon (Year-end ceremony)`.
 
-## 4. Setup y riesgos
+## 4. Setup and risks
 
-- **Dependencia nueva**: `brew install keith/formulae/reminders-cli` (CLI externa, como wacli/gws). El
-  runtime deja de ser "solo stdlib + wacli/gws" y suma `reminders`.
-- **TCC (permiso de Recordatorios)**: reminders-cli usa EventKit → en la primera corrida macOS pide permiso
-  para acceder a Recordatorios. Interactivo: 1 prompt. **Headless (LaunchAgent)**: el permiso debe estar
-  concedido para el binario/proceso; si falla, `reminders_sync` captura el error y loguea un mensaje claro
-  (no rompe el resto del pipeline). Se prueba manual antes de cablear el cron (Task 12 de Fase 1, diferido).
-- **Reminders purga completados viejos**: si completás un reminder y Reminders lo purga antes de la próxima
-  corrida, el reconcile lo vería como "borrado" → `dismissed` en vez de `done`. Riesgo bajo con cadencia
-  2x/día (los completados persisten horas). Mitigación: `--include-completed` los trae mientras existan.
+- **New dependency**: `brew install keith/formulae/reminders-cli` (external CLI, like wacli/gws). The
+  runtime is no longer "stdlib + wacli/gws only" and adds `reminders`.
+- **TCC (Reminders permission)**: reminders-cli uses EventKit → on the first run macOS asks for permission
+  to access Reminders. Interactive: 1 prompt. **Headless (LaunchAgent)**: the permission must already be
+  granted for the binary/process; if it fails, `reminders_sync` catches the error and logs a clear message
+  (does not break the rest of the pipeline). Tested manually before wiring up the cron (Task 12 of Phase 1, deferred).
+- **Reminders purges old completed items**: if you complete a reminder and Reminders purges it before the next
+  run, reconcile would see it as "deleted" → `dismissed` instead of `done`. Low risk with a cadence of
+  2x/day (completed items persist for hours). Mitigation: `--include-completed` brings them in while they exist.
 
-## 5. Aislamiento de errores
+## 5. Error isolation
 
-`reminders_sync` no debe abortar el pipeline si `reminders`/TCC falla: envolver en try/except, loguear, y
-seguir con `notify`. (Mejora general: hoy `run_pipeline` no aísla errores por paso; acá se introduce el
-patrón para el paso de Reminders.)
+`reminders_sync` must not abort the pipeline if `reminders`/TCC fails: wrap in try/except, log, and
+continue with `notify`. (General improvement: today `run_pipeline` does not isolate errors per step; here the
+pattern is introduced for the Reminders step.)
 
 ## 6. Testing
 
-Borde `reminders` detrás de `run` (fakes con salida CLI/JSON). Unit tests:
-- `ensure_list`: crea solo si falta (fake `show-lists` con/ sin "Alfredo").
-- `list_reminders`: parsea el JSON + extrae `[alfredo:<id>]` del campo notes.
-- reconcile: dado un estado de lista fake, los items correctos pasan a `done`/`dismissed`/quedan.
-- forward-CLI: item done/dismissed con reminder vivo → `complete`/`delete` por external_id.
-- push: solo items `open accion` sin `reminder_synced_at` → `add` con título/fecha/prioridad correctos; marca synced.
-- urgencia→prioridad: mapeo de los 4 niveles.
-- classifier: `urgency` parseado del veredicto; default `none`.
-- notifier: digest excluye acciones, cuenta dudosos + avisos próximos.
-- `reminders` real: solo en un check manual/integración (crear lista, push, completar, reconcile).
+`reminders` edge behind `run` (fakes with CLI/JSON output). Unit tests:
+- `ensure_list`: creates only if missing (fake `show-lists` with/without "Alfredo").
+- `list_reminders`: parses the JSON + extracts `[alfredo:<id>]` from the notes field.
+- reconcile: given a fake list state, the correct items move to `done`/`dismissed`/stay.
+- forward-CLI: done/dismissed item with a live reminder → `complete`/`delete` by external_id.
+- push: only `open action` items without `reminder_synced_at` → `add` with the correct title/date/priority; marks synced.
+- urgency→priority: mapping of the 4 levels.
+- classifier: `urgency` parsed from the verdict; default `none`.
+- notifier: digest excludes actions, counts uncertain + upcoming notices.
+- real `reminders`: only in a manual/integration check (create list, push, complete, reconcile).
 
-## 7. Fuera de alcance (Fase 2)
+## 7. Out of scope (Phase 2)
 
-- Avisos → eventos de Calendar (futuro, otro spec).
-- Sync en tiempo real (acá es batch 2x/día; el reconcile es por corrida).
-- Re-clasificar los items viejos para backfillear `urgency`.
-- Editar título/notas de un reminder y reflejarlo de vuelta (solo completar/borrar son two-way).
+- Notices → Calendar events (future, separate spec).
+- Real-time sync (here it's batch 2x/day; reconcile is per run).
+- Re-classifying old items to backfill `urgency`.
+- Editing a reminder's title/notes and reflecting it back (only complete/delete are two-way).
 
-## 8. Relación con Fase 1
+## 8. Relationship to Phase 1
 
-Se construye sobre el pipeline de Fase 1 (validado: seed de 596 candidatos → 45 items). El cron (Task 12 de
-Fase 1) se difiere hasta terminar Fase 2, para cablear el LaunchAgent una sola vez con el pipeline final
-(que incluye `reminders_sync` y el `notify` recortado). Merge a main al cerrar Fase 2.
+Built on top of the Phase 1 pipeline (validated: seed of 596 candidates → 45 items). The cron (Task 12 of
+Phase 1) is deferred until Phase 2 is finished, to wire the LaunchAgent only once with the final pipeline
+(which includes `reminders_sync` and the trimmed `notify`). Merge to main when closing Phase 2.

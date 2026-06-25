@@ -164,8 +164,8 @@ def classify(
     context: dict | None = None,
     model: str | None = None,
 ) -> list[Verdict]:
-    """Clasifica en chunks de CHUNK_SIZE para no mandar un prompt gigante a claude -p
-    (un seed de 30 días puede traer cientos de mensajes → timeout en una sola llamada)."""
+    """Classifies in chunks of CHUNK_SIZE to avoid sending a giant prompt to claude -p
+    (a 30-day seed can pull hundreds of messages → timeout in a single call)."""
     verdicts: list[Verdict] = []
     for i in range(0, len(cands), CHUNK_SIZE):
         verdicts += _classify_chunk(
@@ -235,7 +235,7 @@ def test_classify_preserves_order_across_parallel_chunks():
 
     def run(args, **kw):
         refs = re.findall(r"\[(M\d+)\]", args[2])   # args[2] is the built prompt
-        rows = [{"ref": r, "kind": "accion", "title": "T"} for r in refs]
+        rows = [{"ref": r, "kind": "action", "title": "T"} for r in refs]
         return json.dumps({"is_error": False, "result": json.dumps(rows)})
 
     cands = [_cand(f"M{i}", "x") for i in range(120)]
@@ -259,7 +259,7 @@ from concurrent.futures import ThreadPoolExecutor
 Add the concurrency cap beside the other tuning constants (near `CHUNK_SIZE`):
 
 ```python
-_CLASSIFY_CONCURRENCY = 8  # llamadas claude -p en paralelo (I/O-bound: subprocess)
+_CLASSIFY_CONCURRENCY = 8  # parallel claude -p calls (I/O-bound: subprocess)
 ```
 
 Replace the `classify` body's sequential loop with an ordered parallel map:
@@ -275,10 +275,10 @@ def classify(
     context: dict | None = None,
     model: str | None = None,
 ) -> list[Verdict]:
-    """Clasifica en chunks de CHUNK_SIZE en paralelo (cada chunk = una llamada a
-    claude -p, I/O-bound). Devuelve los verdicts en el orden de entrada. Cada
-    _classify_chunk ya es independiente y auto-curativa (retry + skip-bad-chunk);
-    un is_error real (p.ej. crédito) propaga y aborta la corrida."""
+    """Classifies in chunks of CHUNK_SIZE in parallel (each chunk = one call to
+    claude -p, I/O-bound). Returns the verdicts in input order. Each
+    _classify_chunk is already independent and self-healing (retry + skip-bad-chunk);
+    a real is_error (e.g. credit) propagates and aborts the run."""
     chunks = [cands[i:i + CHUNK_SIZE] for i in range(0, len(cands), CHUNK_SIZE)]
     if not chunks:
         return []
@@ -432,7 +432,7 @@ Run:
 .venv/bin/python -m alfredo work items
 ```
 
-Expected: the real work action items render on the strong model — this is the deliverable that closes the verification loop opened by the first live run. Eyeball that the items look like genuine asks directed at Ramiro (the earlier Sonnet run produced e.g. "repro FB redirect bug", "investigate PS mis-routing", with conservative `dudoso` on ambiguous one-word pings).
+Expected: the real work action items render on the strong model — this is the deliverable that closes the verification loop opened by the first live run. Eyeball that the items look like genuine asks directed at Ramiro (the earlier Sonnet run produced e.g. "repro FB redirect bug", "investigate PS mis-routing", with conservative `uncertain` on ambiguous one-word pings).
 
 - [ ] **Step 4: No commit** (verification only). Report the render and wall-clock time to the user.
 

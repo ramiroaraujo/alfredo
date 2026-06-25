@@ -2,16 +2,16 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Auto-close open work `accion`/`dudoso` items that Ramiro has since answered in the same Slack conversation — the mirror image of the `seguimiento` follow-up reconcile.
+**Goal:** Auto-close open work `action`/`uncertain` items that Ramiro has since answered in the same Slack conversation — the mirror image of the `followup` follow-up reconcile.
 
-**Architecture:** A new guarded pass in `run_work_pipeline`. For each open incoming ask (`accion`/`dudoso`), it pulls the conversation tail after the ask (reusing `slack.fetch_conversation_tail`); only when Ramiro himself has replied does it ask the Opus classifier "did Ramiro's reply resolve this?" — resolved items are marked `done`. New `alfredo/work/answered.py` mirrors `alfredo/work/followup.py`; a new prompt `classifier_answered_prompt.md` mirrors the follow-up prompt.
+**Architecture:** A new guarded pass in `run_work_pipeline`. For each open incoming ask (`action`/`uncertain`), it pulls the conversation tail after the ask (reusing `slack.fetch_conversation_tail`); only when Ramiro himself has replied does it ask the Opus classifier "did Ramiro's reply resolve this?" — resolved items are marked `done`. New `alfredo/work/answered.py` mirrors `alfredo/work/followup.py`; a new prompt `classifier_answered_prompt.md` mirrors the follow-up prompt.
 
 **Tech Stack:** Python 3.14, stdlib + pytest. Slack Web API via the user xoxp token. `claude -p` classifier on `config.WORK_CLASSIFIER_MODEL` (Opus). Run tests with `.venv/bin/python -m pytest` (never bare `python`).
 
 ## Global Constraints
 
-- **Forward mechanism, not a bulk reprocess.** This pass runs every work-run cycle. It re-checks open `accion`/`dudoso` items; it never re-classifies the whole window or touches closed items.
-- **Scope of items:** `status='open'` AND `kind IN ('accion','dudoso')` AND `source_ref` containing a `:` (real Slack `channel:ts`). NEVER `seguimiento` (that is the opposite direction, already reconciled by `reconcile_followups`).
+- **Forward mechanism, not a bulk reprocess.** This pass runs every work-run cycle. It re-checks open `action`/`uncertain` items; it never re-classifies the whole window or touches closed items.
+- **Scope of items:** `status='open'` AND `kind IN ('action','uncertain')` AND `source_ref` containing a `:` (real Slack `channel:ts`). NEVER `followup` (that is the opposite direction, already reconciled by `reconcile_followups`).
 - **Pre-filter before any model call:** only build a unit / call the classifier when Ramiro (`config.work_slack_user_id()`) authored at least one message in the conversation tail after the ask. Items with no self-reply stay open and cost no model call.
 - **Resolution is the classifier's call.** ✅ resolved → `store.mark_item(done)`. Not resolved → item stays open untouched.
 - **Token from env only** (`SLACK_BOT_TOKEN`); never written to repo/toml/DB/logs.
@@ -70,7 +70,7 @@ def _ch(conn):
     return db.upsert_channel(conn, kind="slack", ext_id="D1", name="DM Mehdi", tier="watch")
 
 
-def _item(conn, ch, *, kind="accion", status="open", title="Tell Mehdi where X lives",
+def _item(conn, ch, *, kind="action", status="open", title="Tell Mehdi where X lives",
           ref="D1:100.0", excerpt="where do i find X?"):
     cur = conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, source_ref, source_excerpt) "
@@ -121,9 +121,9 @@ def test_collect_skips_when_ramiro_never_replied(work_db):
 def test_collect_ignores_seguimiento_and_closed_and_no_colon(work_db):
     conn = work_conn()
     ch = _ch(conn)
-    _item(conn, ch, kind="seguimiento", ref="D1:200.0")          # wrong direction
-    _item(conn, ch, kind="accion", status="done", ref="D1:201.0")  # closed
-    _item(conn, ch, kind="accion", ref="noColonKey")             # not a channel:ts ref
+    _item(conn, ch, kind="followup", ref="D1:200.0")          # wrong direction
+    _item(conn, ch, kind="action", status="done", ref="D1:201.0")  # closed
+    _item(conn, ch, kind="action", ref="noColonKey")             # not a channel:ts ref
     http = _tail_http(replies_msgs=[], history_msgs=[{"ts": "9.0", "user": "U_TEST", "text": "hi"}])
     assert answered.collect_answered_candidates(conn, token="t", http=http) == []
 
@@ -219,7 +219,7 @@ def collect_answered_candidates(conn, *, token: str | None = None,
     user_id = config.work_slack_user_id()
     rows = conn.execute(
         "SELECT id, title, source_ref, source_excerpt FROM items "
-        "WHERE status='open' AND kind IN ('accion','dudoso') AND source_ref LIKE '%:%'"
+        "WHERE status='open' AND kind IN ('action','uncertain') AND source_ref LIKE '%:%'"
     ).fetchall()
     names: dict = {}
     units: list[AnsweredUnit] = []
@@ -318,8 +318,8 @@ from alfredo import store
 def test_reconcile_answered_closes_open_only(work_db):
     conn = work_conn()
     ch = _ch(conn)
-    a = _item(conn, ch, kind="accion", ref="D1:300.0")
-    b = _item(conn, ch, kind="accion", status="done", ref="D1:301.0")
+    a = _item(conn, ch, kind="action", ref="D1:300.0")
+    b = _item(conn, ch, kind="action", status="done", ref="D1:301.0")
     closed = store.reconcile_answered(conn, [a, b, 9999])  # b already done, 9999 missing
     assert closed == 1
     assert conn.execute("SELECT status FROM items WHERE id=?", (a,)).fetchone()[0] == "done"
@@ -394,8 +394,8 @@ Append to `alfredo/store.py`:
 
 ```python
 def reconcile_answered(conn, resolved_item_ids) -> int:
-    """Cierra (done) los items abiertos que el classifier juzgó ya respondidos por Ramiro.
-    Defensivo: solo toca los que siguen 'open'. Espeja reconcile_followups."""
+    """Closes (done) the open items that the classifier judged already answered by Ramiro.
+    Defensive: only touches the ones still 'open'. Mirrors reconcile_followups."""
     closed = 0
     for iid in resolved_item_ids:
         row = conn.execute("SELECT status FROM items WHERE id=?", (iid,)).fetchone()
@@ -424,8 +424,8 @@ After the follow-up pass and BEFORE the notifier pass, insert the guarded answer
                                                model=config.WORK_CLASSIFIER_MODEL)
         resolved = [v.item_id for v in averdicts if v.resolved]
         answered_closed = store.reconcile_answered(conn, resolved)
-    except Exception as e:   # un fallo de red/clasificador no debe tirar abajo la corrida
-        print(f"answered-action pass falló: {e}", file=sys.stderr)
+    except Exception as e:   # a network/classifier failure must not bring down the run
+        print(f"answered-action pass failed: {e}", file=sys.stderr)
 ```
 
 Add `"answered_closed": answered_closed` to the returned dict (alongside `"followups"`, `"notify"`, etc.).
@@ -466,4 +466,4 @@ git commit   # subject: feat(work): wire answered-action reconcile into work-run
 - `fetch_conversation_tail` calls `conversations.replies` THEN `conversations.history`; `fake_http` returns one response per method, so a tail-based test seeds both. It returns messages oldest-first, excludes the ask ts itself and subtypes, and dedups by ts.
 - The pre-filter (`any(m["user"] == user_id ...)`) is what bounds cost: most open actions have no self-reply and never reach the model.
 - Placement is deliberate: the answered pass runs AFTER the follow-up pass and BEFORE the notifier pass, so a just-resolved item is `done` before `post_new` (skips it) and `annotate_closed` strikes its message if it was already posted.
-- Do NOT include `seguimiento` — that direction is owned by `reconcile_followups`. Do NOT re-classify or touch closed items.
+- Do NOT include `followup` — that direction is owned by `reconcile_followups`. Do NOT re-classify or touch closed items.

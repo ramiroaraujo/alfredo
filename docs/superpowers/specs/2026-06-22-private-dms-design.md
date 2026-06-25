@@ -1,105 +1,105 @@
-# Alfredo — Action items de mensajes privados 1:1 (Fase 5) — Diseño
+# Alfredo — Action items from private 1:1 messages (Phase 5) — Design
 
-> Capturar action items de DMs privados de WhatsApp (ej. "el arancel de pilates de Chico Uno de junio"),
-> con un criterio fino para no convertir cualquier pedido en task. Whitelist de contactos conocidos +
-> el propio acknowledgement de Ramiro como señal. Fecha: 2026-06-22.
+> Capture action items from private WhatsApp DMs (e.g. "Chico Uno's June pilates fee"),
+> with a fine-grained criterion so as not to turn every request into a task. Whitelist of known contacts +
+> Ramiro's own acknowledgement as a signal. Date: 2026-06-22.
 
-## 1. Problema
+## 1. Problem
 
-Hoy `discovery.py` solo registra chats `kind == "group"`; los **DMs privados** (`kind == "dm"`,
-jid `@s.whatsapp.net`) nunca se descubren ni recolectan. Se pierden pedidos reales que llegan por
-privado (ej. un padre del colegio: "recordatorio del arancel de pilates de Chico Uno de junio", y Ramiro
-responde "hoy te paso, 63?"). Hay ~113 DMs: mandarlos todos al classifier es caro y una expansión de
-privacidad innecesaria. Hace falta un **criterio fino**: capturar lo relevante (gente del colegio /
-pedidos concretos que Ramiro reconoce) sin que "cualquiera que pida algo" se vuelva un task.
+Today `discovery.py` only registers `kind == "group"` chats; **private DMs** (`kind == "dm"`,
+jid `@s.whatsapp.net`) are never discovered or collected. Real requests that arrive privately are lost
+(e.g. a parent from school: "reminder for Chico Uno's June pilates fee", and Ramiro
+replies "hoy te paso, 63?"). There are ~113 DMs: sending them all to the classifier is expensive and an
+unnecessary privacy expansion. A **fine-grained criterion** is needed: capture what's relevant (people from school /
+concrete requests Ramiro acknowledges) without "anyone who asks for something" becoming a task.
 
-## 2. Decisiones (locked)
+## 2. Decisions (locked)
 
-| # | Decisión | Elección |
-|---|----------|----------|
-| Qué DMs se recolectan | privacidad + costo | **Whitelist por nombre de contacto** (`private_contacts` en el toml local; match substring case-insensitive sobre el `name` del chat). Los DMs no-whitelisted NO se registran ni recolectan. |
-| Contexto de relaciones | quién es quién | **`people_map`** en el toml local (texto libre, como `family_map`): "Contacto Uno = mamá de Chica Uno; Contacto Dos = mamá de Chico Dos, amigo de Hijo Uno", etc. Se inyecta al classifier. |
-| Señal de acknowledgement | confirmar que es task | En DMs, **incluir los mensajes `FromMe` de Ramiro** como contexto (etiquetados "Ramiro (vos)"). En grupos se siguen ignorando. El classifier los usa como señal de compromiso ("hoy te paso", "paso a buscar"), nunca como fuente de accion. |
-| Criterio del classifier | no agarrar cualquier cosa | Conservador: en DMs, accion SOLO si es un pedido concreto y familiar (pagar, llevar, buscar, confirmar, mandar) con contexto conocido (whitelist/people_map/"mamá de X"/nombres de chicos) o con ack de Ramiro. Pedido vago/social → ruido. |
-| Tier de los DMs whitelisted | recolección | **`watch`** (recolectado por `collect_new`). Distinto de los grupos nuevos que entran como `candidate` (no recolectados hasta promover): un DM whitelisted es de confianza, se recolecta ya. |
-| Backfill | traer lo viejo | Poblar la whitelist en el toml + `alfredo run` (los DM nuevos no tienen watermark → barren `SEED_DAYS`=30 días). Sin comando nuevo. |
+| # | Decision | Choice |
+|---|----------|--------|
+| Which DMs get collected | privacy + cost | **Whitelist by contact name** (`private_contacts` in the local toml; case-insensitive substring match against the chat's `name`). Non-whitelisted DMs are NOT registered or collected. |
+| Relationship context | who is who | **`people_map`** in the local toml (free text, like `family_map`): "Contact One = Chica Uno's mom; Contact Two = Chico Dos's mom, friend of Hijo Uno", etc. Injected into the classifier. |
+| Acknowledgement signal | confirm it's a task | In DMs, **include Ramiro's `FromMe` messages** as context (labeled "Ramiro (vos)"). In groups they are still ignored. The classifier uses them as a commitment signal ("hoy te paso", "paso a buscar"), never as a source of action. |
+| Classifier criterion | don't grab everything | Conservative: in DMs, action ONLY if it's a concrete, familiar request (pay, bring, pick up, confirm, send) with known context (whitelist/people_map/"X's mom"/kids' names) or with Ramiro's ack. Vague/social request → noise. |
+| Tier of whitelisted DMs | collection | **`watch`** (collected by `collect_new`). Different from new groups that come in as `candidate` (not collected until promoted): a whitelisted DM is trusted, collected right away. |
+| Backfill | bring in the old stuff | Populate the whitelist in the toml + `alfredo run` (new DMs have no watermark → sweep `SEED_DAYS`=30 days). No new command. |
 
-## 3. Arquitectura
+## 3. Architecture
 
 ### 3.1 Config (`config.py`)
 
-- `private_contacts() -> list[str]` — `load_local().get("private_contacts", [])`. Fragmentos de nombre.
-- `people_map() -> str` — `load_local().get("people_map", "")`. Contexto de relaciones para el prompt.
+- `private_contacts() -> list[str]` — `load_local().get("private_contacts", [])`. Name fragments.
+- `people_map() -> str` — `load_local().get("people_map", "")`. Relationship context for the prompt.
 
 ### 3.2 Discovery (`discovery.py`)
 
-`discover_whatsapp_channels` ahora maneja DMs además de grupos:
-- `kind == "group"` → tier `candidate` (igual que hoy).
-- `kind == "dm"` y el `name` del chat matchea la whitelist (substring case-insensitive contra
-  `private_contacts`) → tier `watch` (recolectado).
-- cualquier otro (`dm` no-whitelisted, `broadcast`) → se ignora (no se registra).
-- Los ya existentes se saltan (igual que hoy).
+`discover_whatsapp_channels` now handles DMs in addition to groups:
+- `kind == "group"` → tier `candidate` (same as today).
+- `kind == "dm"` and the chat's `name` matches the whitelist (case-insensitive substring against
+  `private_contacts`) → tier `watch` (collected).
+- anything else (`dm` non-whitelisted, `broadcast`) → ignored (not registered).
+- Existing ones are skipped (same as today).
 
 Helper `_name_whitelisted(name, whitelist) -> bool`: `bool(name) and any(w in name.lower() for w in whitelist)`.
 
 ### 3.3 Collector (`sources/whatsapp.py`)
 
-`collect_whatsapp` distingue DM vs grupo por el sufijo del jid: `is_dm = ext_id.endswith("@s.whatsapp.net")`.
-- Grupos: ignora `FromMe` (comportamiento actual, sin cambios).
-- DMs: **incluye** los `FromMe` como candidatos, con `sender = "Ramiro (vos)"` (contexto de ack).
-- `Revoked` se sigue ignorando en ambos. Mensajes sin texto se saltan.
+`collect_whatsapp` distinguishes DM vs group by the jid suffix: `is_dm = ext_id.endswith("@s.whatsapp.net")`.
+- Groups: ignores `FromMe` (current behavior, no changes).
+- DMs: **includes** `FromMe` as candidates, with `sender = "Ramiro (vos)"` (ack context).
+- `Revoked` is still ignored in both. Messages without text are skipped.
 
 ### 3.4 Classifier (`classifier.py` + `classifier_prompt.md`)
 
-- `build_prompt` inyecta el nuevo placeholder `{{PEOPLE_MAP}}` con `config.people_map()`.
-- El prompt suma una sección **"Mensajes privados (1:1)"**:
-  - Estos son DMs de contactos conocidos (ver people_map). Extraé accion SOLO si es un pedido concreto
-    de algo familiar (pagar arancel/cuota, llevar/buscar a un chico, confirmar asistencia, mandar algo).
-  - Pedido vago, social, o que no implica una acción concreta de Ramiro → ruido.
-  - Los mensajes de "Ramiro (vos)" son contexto: si Ramiro ya se comprometió ("hoy te paso", "dale paso
-    a buscar"), es señal fuerte de que el pedido es un accion real. NUNCA emitas un accion cuyo `ref` sea
-    un mensaje de Ramiro; atribuí la accion al mensaje del contacto.
-  - "mamá/papá de X" y nombres de chicos del people_map = contexto del colegio (relevante).
+- `build_prompt` injects the new placeholder `{{PEOPLE_MAP}}` with `config.people_map()`.
+- The prompt adds a **"Private messages (1:1)"** section:
+  - These are DMs from known contacts (see people_map). Extract action ONLY if it's a concrete request
+    for something familiar (pay a fee/installment, take/pick up a kid, confirm attendance, send something).
+  - Vague, social, or anything that doesn't imply a concrete action by Ramiro → noise.
+  - "Ramiro (vos)" messages are context: if Ramiro has already committed ("hoy te paso", "dale paso
+    a buscar"), it's a strong signal that the request is a real action. NEVER emit an action whose `ref` is
+    a message from Ramiro; attribute the action to the contact's message.
+  - "X's mom/dad" and kids' names from people_map = school context (relevant).
 
-### 3.5 Flujo y backfill
+### 3.5 Flow and backfill
 
-Sin cambios estructurales en `run_pipeline`: discovery (ahora agrega DMs whitelisted) → collect (los
-recolecta, con el contexto de Ramiro) → classify → deduper → store → reminders_sync → notify. Los items
-de DM son `kind='accion'` normales: se dedupean, se pushean a Reminders con notas enriquecidas (Fase 4:
-"vía \<contacto\> · dd/mm HH:MM").
+No structural changes in `run_pipeline`: discovery (now adds whitelisted DMs) → collect (collects them,
+with Ramiro's context) → classify → deduper → store → reminders_sync → notify. DM items are normal
+`kind='action'`: they get deduped, pushed to Reminders with enriched notes (Phase 4:
+"vía \<contact\> · dd/mm HH:MM").
 
-Backfill: poblar `private_contacts` + `people_map` en `~/.alfredo/alfredo.local.toml` y correr
-`alfredo run`. Como los DM nuevos no tienen watermark, `collect_new` barre `SEED_DAYS`=30 días.
+Backfill: populate `private_contacts` + `people_map` in `~/.alfredo/alfredo.local.toml` and run
+`alfredo run`. Since new DMs have no watermark, `collect_new` sweeps `SEED_DAYS`=30 days.
 
-## 4. Privacidad y conservadurismo
+## 4. Privacy and conservatism
 
-- Solo se mandan al classifier los DMs de contactos **explícitamente whitelisted** por Ramiro. Los otros
-  ~113 DMs jamás se leen ni se envían a claude.
-- La whitelist y el people_map (PII: nombres de contactos, hijos, relaciones) viven SOLO en el toml local
-  no versionado. Nada de eso entra al repo ni a los tests (tests 100% sintéticos).
-- El classifier es conservador en DMs: ante un pedido vago o sin contexto conocido, ruido. Mejor perder
-  un pedido difuso que llenar la lista de tasks espurios.
+- Only DMs from contacts **explicitly whitelisted** by Ramiro are sent to the classifier. The other
+  ~113 DMs are never read nor sent to claude.
+- The whitelist and the people_map (PII: contact names, children, relationships) live ONLY in the untracked
+  local toml. None of that goes into the repo or the tests (tests are 100% synthetic).
+- The classifier is conservative in DMs: faced with a vague request or one without known context, noise. Better to lose
+  a fuzzy request than to fill the list with spurious tasks.
 
-## 5. Testing (fakes, sin PII)
+## 5. Testing (fakes, no PII)
 
-- `config.private_contacts` / `people_map`: default vacío; override desde toml.
-- `discovery`: DM cuyo nombre matchea la whitelist → registrado tier `watch`; DM no-whitelisted → no
-  registrado; grupo → `candidate` (sin cambios); broadcast → ignorado.
-- `collect_whatsapp`: para jid `@s.whatsapp.net` incluye los `FromMe` (sender "Ramiro (vos)"); para
-  `@g.us` los ignora (regresión). `Revoked` ignorado en ambos.
-- `classifier.build_prompt`: inyecta `{{PEOPLE_MAP}}`; placeholder resuelto.
-- (Opcional) un test de integración liviano: un DM whitelisted con pedido + ack de Ramiro → 1 accion
-  atribuida al mensaje del contacto, no al de Ramiro.
+- `config.private_contacts` / `people_map`: empty default; override from toml.
+- `discovery`: DM whose name matches the whitelist → registered as tier `watch`; non-whitelisted DM → not
+  registered; group → `candidate` (no changes); broadcast → ignored.
+- `collect_whatsapp`: for jid `@s.whatsapp.net` includes `FromMe` (sender "Ramiro (vos)"); for
+  `@g.us` ignores them (regression). `Revoked` ignored in both.
+- `classifier.build_prompt`: injects `{{PEOPLE_MAP}}`; placeholder resolved.
+- (Optional) a light integration test: a whitelisted DM with a request + Ramiro's ack → 1 action
+  attributed to the contact's message, not Ramiro's.
 
-## 6. Fuera de alcance (Fase 5)
+## 6. Out of scope (Phase 5)
 
-- Recolectar DMs no-whitelisted (descartado por privacidad/costo; la whitelist es extensible por Ramiro).
-- Resolver automáticamente nombre→JID o auto-poblar la whitelist (Ramiro la cura; el backfill puede
-  proponer candidatos mirando los nombres de los DMs, pero la decisión es suya).
-- Detección de ack por NLP fuera del classifier (el propio classifier lo infiere del contexto).
-- Mensajes privados que no sean 1:1 (broadcast, etc.).
+- Collecting non-whitelisted DMs (discarded for privacy/cost; the whitelist is extensible by Ramiro).
+- Automatically resolving name→JID or auto-populating the whitelist (Ramiro curates it; the backfill can
+  propose candidates by looking at the DM names, but the decision is his).
+- Ack detection via NLP outside the classifier (the classifier itself infers it from context).
+- Private messages that aren't 1:1 (broadcast, etc.).
 
-## 7. Relación con fases previas
+## 7. Relationship to previous phases
 
-Reusa todo el pipeline (Fase 1), el dedup (Fase 3) y las notas enriquecidas con hora (Fase 4). El único
-cambio de recolección es ampliar discovery+collector a DMs whitelisted e incluir el contexto de Ramiro.
+Reuses the whole pipeline (Phase 1), the dedup (Phase 3) and the time-enriched notes (Phase 4). The only
+collection change is to broaden discovery+collector to whitelisted DMs and include Ramiro's context.

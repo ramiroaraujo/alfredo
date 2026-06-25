@@ -31,7 +31,7 @@ dedup, SQLite source of truth, CLI, test harness). Reuse it; don't rebuild it.
 | Gmail surface | breadth | **Addressed directly to me**: `in:inbox` where my work address is a direct To/Cc recipient; classifier filters. No curated domain list. |
 | ClickUp source | feed vs state | **State query**, never the notification feed. Query my assigned open tickets + unassigned `ready for dev`. Reconcile each run (stateful, not append). |
 | ClickUp buckets | which count | **All four** picked: *in my court*, *waiting on me*, *available to grab*, *downstream/handed off* — differentiated by **urgency**, not include/exclude, so real actions surface above mere tracking. |
-| ClickUp detail | how much info | **Fetch recent comments** for action-bucket tickets → good detail. A light pass flags **unanswered questions/feedback (esp. QA)** directed at me → elevate to high-urgency `accion`. |
+| ClickUp detail | how much info | **Fetch recent comments** for action-bucket tickets → good detail. A light pass flags **unanswered questions/feedback (esp. QA)** directed at me → elevate to high-urgency `action`. |
 | Auth | tokens | `SLACK_BOT_TOKEN` (actually a **user** token: `im/mpim/groups/channels:history`, `search:read`) + `CLICKUP_API_TOKEN`, both from **env**, never repo/toml. Gmail via `gws-willow`. |
 | Output | this phase | **DB only** + `alfredo work items` / `alfredo work tickets` to inspect. Presentation deferred. |
 
@@ -73,7 +73,7 @@ New `work` subcommand group mirroring personal commands, all targeting the work 
 | Command | Purpose |
 |---------|---------|
 | `alfredo work run [--no-...]` | Full work pipeline: discover → collect (Slack/Gmail/ClickUp) → classify → dedup → store/reconcile |
-| `alfredo work items [--status]` | List work items (messages: action/aviso/ruido) |
+| `alfredo work items [--status]` | List work items (messages: action/notice/noise) |
 | `alfredo work tickets [--bucket]` | List ClickUp-derived items grouped by status/bucket |
 | `alfredo work channels [set …]` | List/triage discovered Slack conversations (tiers) |
 | `alfredo work seed` | Seed the work channels/config and run once |
@@ -123,15 +123,15 @@ ClickUp items **bypass the message classifier** — state is the truth.
 
 Separate work prompt; same chunked `claude -p` machinery (`strip_anthropic_key=True`). Two roles:
 
-- **Messages (Slack/Gmail)** — rubric: `accion` = needs Ramiro's response/decision/work (answer a
-  mention/DM, reply to a work email, do/decide something asked of him); `aviso` = dated work event
-  (meeting/deadline) without explicit action; `ruido` = FYI/automated/social/handled-by-others; `dudoso`
+- **Messages (Slack/Gmail)** — rubric: `action` = needs Ramiro's response/decision/work (answer a
+  mention/DM, reply to a work email, do/decide something asked of him); `notice` = dated work event
+  (meeting/deadline) without explicit action; `noise` = FYI/automated/social/handled-by-others; `uncertain`
   → `pending_review` (conservative — when unsure, don't guess). Context injected: "You are Ramiro
   (you@example.com, Slack @you), a developer at Willow." `SELF_SENDER` messages signal the
-  ask is already handled → lower urgency / `ruido`.
+  ask is already handled → lower urgency / `noise`.
 - **ClickUp comment pass** — input: ticket title/status + recent comments. Output per ticket:
   `{detail_summary, pending_response: bool, question}`. `pending_response=true` (e.g. unanswered QA
-  feedback or a question addressed to Ramiro) → kind `accion`, urgency `high`, `detail` = the question.
+  feedback or a question addressed to Ramiro) → kind `action`, urgency `high`, `detail` = the question.
 
 ### 3.7 Store, lifecycle & reconcile (`store.py`)
 
@@ -156,12 +156,12 @@ ClickUp **status → bucket → (kind, base urgency)** (lives in `clickup_status
 
 | Bucket | Statuses | kind | urgency |
 |--------|----------|------|---------|
-| In my court | `to do`, `ready for dev`, `in dev`, `in progress`, `in design` | accion | medium |
-| Waiting on me | `ps feedback`, `ps review`, `final review`, `bug` (+ any ticket with pending QA/question comment) | accion | high |
-| Available to grab | unassigned `ready for dev` (current sprint) | aviso | low |
-| Downstream / handed off | `ready for qa staging`, `ready for testing pr env`, `testing in pr env`, `testing in preprod`, `ready to deploy preprod`, `ready for production`, `a/b testing` | aviso | low (track) |
+| In my court | `to do`, `ready for dev`, `in dev`, `in progress`, `in design` | action | medium |
+| Waiting on me | `ps feedback`, `ps review`, `final review`, `bug` (+ any ticket with pending QA/question comment) | action | high |
+| Available to grab | unassigned `ready for dev` (current sprint) | notice | low |
+| Downstream / handed off | `ready for qa staging`, `ready for testing pr env`, `testing in pr env`, `testing in preprod`, `ready to deploy preprod`, `ready for production`, `a/b testing` | notice | low (track) |
 
-Message urgency: Slack `accion` → **high** (directed at me); Gmail `accion` → **medium**. Cross-source
+Message urgency: Slack `action` → **high** (directed at me); Gmail `action` → **medium**. Cross-source
 ranking: Slack ≥ Gmail ≥ ClickUp at equal kind (ClickUp is explicitly lowest priority), except a ClickUp
 `pending_response` (QA/question) which is genuinely time-sensitive → high.
 
@@ -191,7 +191,7 @@ ranking: Slack ≥ Gmail ≥ ClickUp at equal kind (ClickUp is explicitly lowest
 - Real-time Slack (socket mode / events) — batch only for now.
 - ClickUp **writes** (moving statuses, replying to comments) — read-only this phase.
 - Curated Slack channel sweep (beyond directed-at-me) — easy add later via the tier system.
-- Calendar/meeting extraction from work `aviso`.
+- Calendar/meeting extraction from work `notice`.
 
 ## 8. Relationship to the personal track
 

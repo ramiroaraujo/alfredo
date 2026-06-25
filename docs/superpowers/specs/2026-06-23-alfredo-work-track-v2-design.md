@@ -28,10 +28,10 @@ Volume reality: ~2084 messages / 30 days, mostly DM backlog. So windows must be 
 
 | # | Decision | Choice |
 |---|----------|--------|
-| New item class | follow-ups | **`seguimiento`** kind: "you're waiting on someone → chase them." Sourced from Ramiro's own unanswered asks. |
+| New item class | follow-ups | **`followup`** kind: "you're waiting on someone → chase them." Sourced from Ramiro's own unanswered asks. |
 | Follow-up scope | where to look | **Broadest**: DMs + threads Ramiro is in + his channel asks. Found via `search.messages from:@you`. |
 | Follow-up timing | when it fires | **Immediately** when an ask sits unanswered (incl. a non-answer); **urgency grows with age**. |
-| Follow-up granularity | dedup | **One open `seguimiento` per conversation/thread** (keyed by conversation). Two different asks in one DM collapse to one item (accepted). |
+| Follow-up granularity | dedup | **One open `followup` per conversation/thread** (keyed by conversation). Two different asks in one DM collapse to one item (accepted). |
 | Follow-up lifecycle | resolve | **Reconcile each rescan**: when the counterparty finally replies adequately → auto-`done`. (ClickUp-reconcile pattern.) |
 | `SELF_SENDER` guard | conflict | **Keep it for the incoming pass.** The follow-up pass is a **separate store path** that intentionally creates items from Ramiro's own messages; it never goes through `apply_verdicts`. |
 | Cadence | frequency | **3–4×/day recurring pass** (incoming incremental + follow-up rescan) **+ one daily broad re-eval**. Via a LaunchAgent like `wacli-sync`. |
@@ -76,16 +76,16 @@ The new feature. A **per-conversation** analysis, distinct from the incoming fla
 - **Store** (`store.upsert_followups` + `store.reconcile_followups`, a path **separate from
   `apply_verdicts`**):
   - One synthetic channel `slack:followups` (kind `slack`, tier `core`). Each awaiting conversation →
-    upsert one open `seguimiento` item, `source_ref = "<channel_id>:<thread_ts|root>"` (unique per
-    conversation), `kind='seguimiento'`, `who`=who he's waiting on, `title`="Follow up with \<who\> re:
+    upsert one open `followup` item, `source_ref = "<channel_id>:<thread_ts|root>"` (unique per
+    conversation), `kind='followup'`, `who`=who he's waiting on, `title`="Follow up with \<who\> re:
     \<topic\>", `urgency` from age of `since_ts`.
   - **Clickable link (hard requirement).** `source_ref` is an internal dedup/reconcile key only — never
-    surfaced. Separately, every `seguimiento` item MUST carry a clickable `ext_url` =
+    surfaced. Separately, every `followup` item MUST carry a clickable `ext_url` =
     `chat.getPermalink(channel, <his ask's ts>)`, Slack's deep link to that exact message. Clicking it opens
     the specific DM/thread reference. The follow-up collector resolves this permalink at upsert time.
-  - **Reconcile**: existing open `seguimiento` items whose conversation is no longer in the awaiting set
+  - **Reconcile**: existing open `followup` items whose conversation is no longer in the awaiting set
     (now answered or dropped) → auto-`done` (+ `decisions` audit row).
-- **Schema**: `items.kind` gains the value `seguimiento` (TEXT column — no DDL change). The `slack:followups`
+- **Schema**: `items.kind` gains the value `followup` (TEXT column — no DDL change). The `slack:followups`
   channel is created on first run (like `slack:mentions`).
 - **`SELF_SENDER`**: untouched. Follow-up items are written only by `upsert_followups`/`reconcile_followups`,
   which intentionally key off Ramiro's own messages; the incoming `apply_verdicts` guard still drops his
@@ -107,7 +107,7 @@ The new feature. A **per-conversation** analysis, distinct from the incoming fla
 1. **v2-1 Perf foundation** — model knob (Opus) + parallel chunks + bounded windows. Small; ends with a
    complete real render on the strong model (closes the verification loop).
 2. **v2-2 Follow-up detection** — search-my-asks collector + per-conversation Opus follow-up classifier +
-   `seguimiento` upsert/reconcile + `slack:followups` channel, wired into `work run`.
+   `followup` upsert/reconcile + `slack:followups` channel, wired into `work run`.
 3. **v2-3 Cadence/scheduling** — `--broad` mode + LaunchAgent (3–4×/day + daily broad) + closeout.
 
 Each plan produces working, independently-testable software. Tests stay 100% synthetic (mocked HTTP +
@@ -135,5 +135,5 @@ These are model-agnostic and benefit the personal flow too. v2 builds on top.
 
 Reuses everything from Plan 1 (sources/slack, work DB/config/CLI, work classifier, store, watermarks) plus
 the shared engine. Adds: a model param + parallelism + window knobs to the shared classifier (backward-
-compatible), a follow-up collector + classifier + the `seguimiento` store path, and the cadence layer.
+compatible), a follow-up collector + classifier + the `followup` store path, and the cadence layer.
 Personal DB, prompt, notifier, Reminders sync, and model (Sonnet) are not modified.

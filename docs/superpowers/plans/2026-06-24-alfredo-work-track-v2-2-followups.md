@@ -1,21 +1,21 @@
-# Work track v2-2 — Follow-up Detection (`seguimiento`) Implementation Plan
+# Work track v2-2 — Follow-up Detection (`followup`) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Surface a new action-item class — **`seguimiento`** (follow-ups where Ramiro is *waiting on someone*): detect his own recent Slack asks that weren't adequately answered, create one open follow-up item per conversation with a clickable Slack permalink, and auto-close it when the counterparty finally replies.
+**Goal:** Surface a new action-item class — **`followup`** (follow-ups where Ramiro is *waiting on someone*): detect his own recent Slack asks that weren't adequately answered, create one open follow-up item per conversation with a clickable Slack permalink, and auto-close it when the counterparty finally replies.
 
-**Architecture:** A second pass in the work pipeline, structurally separate from the incoming flow. It (1) finds Ramiro's recent sent messages via `search.messages from:<@user>`, (2) for each conversation fetches what came *after* his ask (`conversations.replies` for threads + `conversations.history(oldest=)` for top-level), (3) runs a **per-conversation** Opus classifier ("is he still awaiting a reply?"), and (4) upserts/reconciles `seguimiento` items through a **dedicated store path** that bypasses the `apply_verdicts` `SELF_SENDER` guard (which structurally forbids items from Ramiro's own messages). Follow-ups live on a synthetic `slack:followups` channel, keyed one-per-conversation, carrying `chat.getPermalink` as a clickable `ext_url`.
+**Architecture:** A second pass in the work pipeline, structurally separate from the incoming flow. It (1) finds Ramiro's recent sent messages via `search.messages from:<@user>`, (2) for each conversation fetches what came *after* his ask (`conversations.replies` for threads + `conversations.history(oldest=)` for top-level), (3) runs a **per-conversation** Opus classifier ("is he still awaiting a reply?"), and (4) upserts/reconciles `followup` items through a **dedicated store path** that bypasses the `apply_verdicts` `SELF_SENDER` guard (which structurally forbids items from Ramiro's own messages). Follow-ups live on a synthetic `slack:followups` channel, keyed one-per-conversation, carrying `chat.getPermalink` as a clickable `ext_url`.
 
 **Tech Stack:** Python 3.14, stdlib only (`urllib`, `concurrent.futures`, `tomllib`), SQLite, `claude -p` headless (Opus), pytest. No new dependencies.
 
 ## Global Constraints
 
 - **No new dependencies.** stdlib only.
-- **New item kind `seguimiento`** — a plain `items.kind` TEXT value; **no DDL change**.
+- **New item kind `followup`** — a plain `items.kind` TEXT value; **no DDL change**.
 - **Separate store path.** Follow-up items are written ONLY by `store.upsert_followups` / `store.reconcile_followups`. They MUST NOT go through `apply_verdicts` — its `SELF_SENDER` guard (`store.py:22`, skips `cand.sender == SELF_SENDER`) stays **untouched**, so the incoming pass still drops Ramiro's own messages.
-- **Clickable `ext_url` is a hard requirement.** Every `seguimiento` item MUST carry `ext_url = chat.getPermalink(channel, <his ask's ts>)` — a deep link to that exact Slack message. `source_ref` is an internal dedup key only, never the link.
-- **One open `seguimiento` per conversation.** Keyed by the synthetic followups channel id + the Slack conversation id (`source_ref = <slack_conversation_id>`). Re-asks update the same item; two asks in one DM collapse to one (accepted).
-- **Reconcile to done.** Each run, an existing open `seguimiento` whose conversation is no longer in the awaiting set → `mark_item(done)`.
+- **Clickable `ext_url` is a hard requirement.** Every `followup` item MUST carry `ext_url = chat.getPermalink(channel, <his ask's ts>)` — a deep link to that exact Slack message. `source_ref` is an internal dedup key only, never the link.
+- **One open `followup` per conversation.** Keyed by the synthetic followups channel id + the Slack conversation id (`source_ref = <slack_conversation_id>`). Re-asks update the same item; two asks in one DM collapse to one (accepted).
+- **Reconcile to done.** Each run, an existing open `followup` whose conversation is no longer in the awaiting set → `mark_item(done)`.
 - **Bounded window.** Follow-up scan = `config.WORK_FOLLOWUP_DAYS` (14). No full-backlog sweep.
 - **Opus + parallel.** The follow-up classifier runs on `config.WORK_CLASSIFIER_MODEL` and reuses the existing parallel/retry/skip-bad-chunk chunk runner.
 - **Tokens from env only**, never persisted. **Tests 100% synthetic** — mocked HTTP + mocked `claude -p`; no real Slack ids/emails/tokens. (`U_TEST` etc. from the `work_db` fixture.)
@@ -93,9 +93,9 @@ In `alfredo/classifier.py`:
 def _rows_to_verdicts(rows: list[dict]) -> list["Verdict"]:
     verdicts: list[Verdict] = []
     for r in rows:
-        kind = r.get("kind", "dudoso")
+        kind = r.get("kind", "uncertain")
         status = _STATUS.get(kind)
-        if status is None:  # 'ruido' → descartar
+        if status is None:  # 'noise' → discard
             continue
         urgency = (r.get("urgency") or "none").lower()
         if urgency not in ("none", "low", "medium", "high"):
@@ -265,7 +265,7 @@ Add the three functions (place after `collect_slack_mentions`):
 ```python
 def search_sent_messages(*, user_id: str, token, http=_http,
                          after_date: str | None) -> list[dict]:
-    """Mensajes propios recientes de Ramiro (para detectar asks sin responder)."""
+    """Ramiro's own recent messages (to detect unanswered asks)."""
     query = f"from:<@{user_id}>"
     if after_date:
         query += f" after:{after_date}"
@@ -275,21 +275,21 @@ def search_sent_messages(*, user_id: str, token, http=_http,
 
 
 def fetch_conversation_tail(channel: str, ask_ts: str, *, token, http=_http) -> list[dict]:
-    """Lo que vino DESPUÉS del ask de Ramiro: respuestas de hilo (si arrancó un thread)
-    + mensajes top-level posteriores. Excluye su propio ask y subtypes; dedup por ts; oldest-first."""
+    """What came AFTER Ramiro's ask: thread replies (if a thread was started)
+    + later top-level messages. Excludes his own ask and subtypes; dedup by ts; oldest-first."""
     seen, tail = set(), []
     try:
         replies = slack_call("conversations.replies", {"channel": channel, "ts": ask_ts,
                              "limit": 200}, token=token, http=http).get("messages") or []
     except SlackError:
-        replies = []                       # mensaje sin hilo → thread_not_found, etc.
+        replies = []                       # message without a thread → thread_not_found, etc.
     for m in replies:
         ts = m.get("ts")
         if ts and ts != ask_ts and not m.get("subtype") and ts not in seen:
             seen.add(ts); tail.append(m)
     hist = slack_call("conversations.history", {"channel": channel, "oldest": ask_ts,
                       "limit": 200}, token=token, http=http).get("messages") or []
-    for m in reversed(hist):               # history es newest-first
+    for m in reversed(hist):               # history is newest-first
         ts = m.get("ts")
         if ts and ts != ask_ts and not m.get("subtype") and ts not in seen:
             seen.add(ts); tail.append(m)
@@ -297,7 +297,7 @@ def fetch_conversation_tail(channel: str, ask_ts: str, *, token, http=_http) -> 
 
 
 def get_permalink(channel: str, message_ts: str, *, token, http=_http) -> str:
-    """Deep link clickeable al mensaje exacto (chat.getPermalink)."""
+    """Clickable deep link to the exact message (chat.getPermalink)."""
     data = slack_call("chat.getPermalink", {"channel": channel, "message_ts": message_ts},
                       token=token, http=http)
     return data["permalink"]
@@ -620,8 +620,8 @@ git commit -m "feat(work): per-conversation follow-up classifier (awaiting-reply
 **Interfaces:**
 - Consumes: `db.upsert_channel`, `db.get_channel_by_ext`, `slack.FOLLOWUPS_EXT_ID`, `store.mark_item` (existing), `slack._ts_to_rfc3339`, `work.followup.FollowupUnit`/`FollowupVerdict`.
 - Produces (in `alfredo/store.py`):
-  - `upsert_followups(conn, units, verdicts) -> dict` — ensures the `slack:followups` channel (kind `slack`, tier `core`), then for each `FollowupVerdict` with `awaiting=True` upserts ONE open `seguimiento` item keyed `UNIQUE(channel_id=followups_channel, source_ref=conv_key)`. Sets `title="Follow up with <who> re: <topic>"`, `who`, `urgency`, `ext_url=unit.permalink`, `ext_status='awaiting'`, `source_ref=conv_key`, `source_ts=<rfc3339 of ask_ts>`, `source_excerpt=unit.ask_text`. On conflict it re-opens (`status='open'`) and refreshes those fields. Returns `{"upserted": n}`.
-  - `reconcile_followups(conn, awaiting_keys: set[str]) -> int` — every open `seguimiento` on the followups channel whose `source_ref` is NOT in `awaiting_keys` → `mark_item(done)`. Returns the count closed.
+  - `upsert_followups(conn, units, verdicts) -> dict` — ensures the `slack:followups` channel (kind `slack`, tier `core`), then for each `FollowupVerdict` with `awaiting=True` upserts ONE open `followup` item keyed `UNIQUE(channel_id=followups_channel, source_ref=conv_key)`. Sets `title="Follow up with <who> re: <topic>"`, `who`, `urgency`, `ext_url=unit.permalink`, `ext_status='awaiting'`, `source_ref=conv_key`, `source_ts=<rfc3339 of ask_ts>`, `source_excerpt=unit.ask_text`. On conflict it re-opens (`status='open'`) and refreshes those fields. Returns `{"upserted": n}`.
+  - `reconcile_followups(conn, awaiting_keys: set[str]) -> int` — every open `followup` on the followups channel whose `source_ref` is NOT in `awaiting_keys` → `mark_item(done)`. Returns the count closed.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -651,7 +651,7 @@ def test_upsert_followups_creates_open_seguimiento_with_link(work_db):
     assert res["upserted"] == 1
     row = conn.execute("SELECT kind, status, title, who, urgency, ext_url, source_ref "
                        "FROM items").fetchone()
-    assert row["kind"] == "seguimiento" and row["status"] == "open"
+    assert row["kind"] == "followup" and row["status"] == "open"
     assert row["title"] == "Follow up with Toni re: approval"
     assert row["who"] == "Toni" and row["urgency"] == "high"
     assert row["ext_url"] == "https://x/p1" and row["source_ref"] == "C9"
@@ -715,9 +715,9 @@ def _ensure_followups_channel(conn) -> int:
 
 
 def upsert_followups(conn, units, verdicts) -> dict:
-    """Crea/actualiza un item 'seguimiento' abierto por conversación en awaiting.
-    Path separado de apply_verdicts: NO pasa por el guard SELF_SENDER (a propósito
-    crea items desde los propios mensajes de Ramiro). ext_url = permalink clickeable."""
+    """Creates/updates one open 'followup' item per awaiting conversation.
+    Path separate from apply_verdicts: does NOT go through the SELF_SENDER guard (deliberately
+    creates items from Ramiro's own messages). ext_url = clickable permalink."""
     by_key = {u.conv_key: u for u in units}
     chan_id = _ensure_followups_channel(conn)
     upserted = 0
@@ -739,7 +739,7 @@ def upsert_followups(conn, units, verdicts) -> dict:
                  urgency=excluded.urgency, source_excerpt=excluded.source_excerpt,
                  source_ts=excluded.source_ts, ext_url=excluded.ext_url,
                  ext_status='awaiting', updated_at=datetime('now')""",
-            (chan_id, "seguimiento", "open", title, v.reason, None, None, None, None,
+            (chan_id, "followup", "open", title, v.reason, None, None, None, None,
              v.who, 1.0, None, v.conv_key, u.ask_text, v.urgency,
              slack._ts_to_rfc3339(u.ask_ts), "awaiting", u.permalink))
         upserted += 1
@@ -748,15 +748,15 @@ def upsert_followups(conn, units, verdicts) -> dict:
 
 
 def reconcile_followups(conn, awaiting_keys: set) -> int:
-    """Items seguimiento abiertos cuya conversación ya no está en awaiting → done
-    (el otro respondió o el ask se cayó). Patrón reconcile estilo ClickUp."""
+    """Open followup items whose conversation is no longer awaiting → done
+    (the other party replied or the ask fell through). ClickUp-style reconcile pattern."""
     chan = db.get_channel_by_ext(conn, slack.FOLLOWUPS_EXT_ID)
     if chan is None:
         return 0
     closed = 0
     for row in conn.execute(
             "SELECT id, source_ref FROM items "
-            "WHERE channel_id=? AND kind='seguimiento' AND status='open'",
+            "WHERE channel_id=? AND kind='followup' AND status='open'",
             (chan["id"],)).fetchall():
         if row["source_ref"] not in awaiting_keys:
             mark_item(conn, row["id"], "done")
@@ -775,7 +775,7 @@ Expected: PASS (5 tests green).
 
 ```bash
 git add alfredo/store.py tests/test_work_store_followups.py
-git commit -m "feat(work): seguimiento store path (upsert + reconcile, clickable ext_url)"
+git commit -m "feat(work): followup store path (upsert + reconcile, clickable ext_url)"
 ```
 
 ---
@@ -797,7 +797,7 @@ Append to `tests/test_work_pipeline.py`:
 ```python
 def test_pipeline_runs_followup_pass(work_db, monkeypatch):
     # The pipeline must run the follow-up pass after the incoming pass and persist a
-    # seguimiento item + report counts. Both passes' collaborators are intercepted.
+    # followup item + report counts. Both passes' collaborators are intercepted.
     from alfredo.work import pipeline, followup
     from alfredo.work.followup import FollowupUnit, FollowupVerdict
 
@@ -816,7 +816,7 @@ def test_pipeline_runs_followup_pass(work_db, monkeypatch):
     res = pipeline.run_work_pipeline(conn, token="t", run=lambda *a, **k: "")
     assert res["followups"] == 1
     row = conn.execute("SELECT kind, status, ext_url FROM items "
-                       "WHERE kind='seguimiento'").fetchone()
+                       "WHERE kind='followup'").fetchone()
     assert row["status"] == "open" and row["ext_url"] == "https://x/p1"
 
 
@@ -854,8 +854,8 @@ In `run_work_pipeline`, after the existing `store.advance_watermarks(conn, cands
         awaiting = {v.conv_key for v in fverdicts if v.awaiting}
         fopen = len(awaiting)
         fclosed = store.reconcile_followups(conn, awaiting)
-    except Exception as e:   # follow-up pass nunca debe tirar abajo el render incoming
-        print(f"follow-up pass falló: {e}", file=sys.stderr)
+    except Exception as e:   # follow-up pass must never bring down the incoming render
+        print(f"follow-up pass failed: {e}", file=sys.stderr)
 
     return {"candidates": len(cands), "items": res["inserted"],
             "new_by_kind": res.get("new_by_kind"),
@@ -911,17 +911,17 @@ Run:
 .venv/bin/python -m alfredo work run
 ```
 
-Expected: completes without aborting; console reports `candidatos=… items_nuevos=… seguimientos=N cerrados=M`. The follow-up pass searches Ramiro's last-14-day sent messages, judges each conversation on Opus, and upserts `seguimiento` items.
+Expected: completes without aborting; console reports `candidatos=… items_nuevos=… seguimientos=N cerrados=M`. The follow-up pass searches Ramiro's last-14-day sent messages, judges each conversation on Opus, and upserts `followup` items.
 
 - [ ] **Step 3: Show the follow-ups + verify the clickable link**
 
 ```bash
 .venv/bin/python -m alfredo work items
 sqlite3 ~/.alfredo/alfredo-work.db \
-  "SELECT source_ref, title, urgency, ext_url FROM items WHERE kind='seguimiento' AND status='open';"
+  "SELECT source_ref, title, urgency, ext_url FROM items WHERE kind='followup' AND status='open';"
 ```
 
-Expected: `seguimiento` items appear ("Follow up with <who> re: <topic>") and EACH carries a non-empty `ext_url` Slack permalink (the hard requirement). Spot-check one URL opens the exact message in Slack. The earlier live render's `dudoso` items #5/#10/#11/#12 are the kind of asks this pass should now surface deliberately.
+Expected: `followup` items appear ("Follow up with <who> re: <topic>") and EACH carries a non-empty `ext_url` Slack permalink (the hard requirement). Spot-check one URL opens the exact message in Slack. The earlier live render's `uncertain` items #5/#10/#11/#12 are the kind of asks this pass should now surface deliberately.
 
 - [ ] **Step 4: No commit** (verification only). Report counts, a couple of example follow-ups, and confirm `ext_url` is populated.
 
@@ -930,17 +930,17 @@ Expected: `seguimiento` items appear ("Follow up with <who> re: <topic>") and EA
 ## Self-Review
 
 **Spec coverage** (against `docs/superpowers/specs/2026-06-23-alfredo-work-track-v2-design.md` §3.2):
-- `seguimiento` kind sourced from Ramiro's own unanswered asks → Tasks 3, 4, 5. ✓
+- `followup` kind sourced from Ramiro's own unanswered asks → Tasks 3, 4, 5. ✓
 - Collection via `search.messages from:<@user> after:<14d>` + per-conversation tail (`conversations.replies` + `conversations.history(oldest=)`) → Task 2 (`search_sent_messages`, `fetch_conversation_tail`), Task 3. ✓
 - Per-conversation Opus classifier returning `{awaiting, who, topic, urgency, reason}`, parallelized like the incoming classifier → Task 1 (`run_chunks`), Task 4. ✓ (`since_ts` is folded into urgency via the prompt's "compare Today to the conversation's date" rule, the spec's "urgency from age" intent.)
 - Separate store path (`upsert_followups`/`reconcile_followups`), bypassing `apply_verdicts`/`SELF_SENDER` → Task 5; guard untouched (Global Constraints). ✓
 - Synthetic `slack:followups` channel (kind slack, tier core), created on first run → Task 5 `_ensure_followups_channel`. ✓
-- One open `seguimiento` per conversation, `source_ref=<conversation id>` via `UNIQUE(channel_id, source_ref)` → Task 5. ✓
+- One open `followup` per conversation, `source_ref=<conversation id>` via `UNIQUE(channel_id, source_ref)` → Task 5. ✓
 - Reconcile to done → Task 5 `reconcile_followups`, tested incl. reopen cycle. ✓
 - Clickable `ext_url = chat.getPermalink` (hard requirement) → Task 2 `get_permalink`, Task 3 (permalink on unit), Task 5 (written to `ext_url`), Task 7 (verified). ✓
 - Bounded 14-day window → Task 3 (`WORK_FOLLOWUP_DAYS`). ✓
 - Wired into `work run`, guarded so it can't abort the incoming render → Task 6. ✓
-- `items.kind` gains `seguimiento` with no DDL → Task 5 (plain TEXT value). ✓
+- `items.kind` gains `followup` with no DDL → Task 5 (plain TEXT value). ✓
 
 **Placeholder scan:** No TBD/TODO/"handle edge cases"; every code step shows full code; every command has an expected result.
 

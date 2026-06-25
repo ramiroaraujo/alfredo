@@ -1,44 +1,44 @@
-# Alfredo — Reminders Sync (Fase 2) Implementation Plan
+# Alfredo — Reminders Sync (Phase 2) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Sincronizar los action items (`accion`/`open`) de Alfredo con una lista dedicada de Mac Reminders ("Alfredo"), two-way (completar→done, borrar→dismiss), con urgencia como prioridad, vía `reminders-cli`.
+**Goal:** Sync Alfredo's action items (`action`/`open`) with a dedicated Mac Reminders list ("Alfredo"), two-way (complete→done, delete→dismiss), with urgency as priority, via `reminders-cli`.
 
-**Architecture:** Módulo nuevo `alfredo/reminders.py` que wrappea la CLI `reminders` detrás del `run` inyectable (igual que wacli/gws → testeable con fakes). Orquestador `alfredo/reminders_sync.py` que reconcilia (lee la lista, mapea por marcador `[alfredo:<id>]` en las notas) y pushea. Migración idempotente agrega columnas a `items`. El classifier suma un campo `urgency`. El paso `reminders_sync` se inserta en `run_pipeline` después de `store`, con aislamiento de errores; el notifier WhatsApp se recorta a dudosos + avisos próximos.
+**Architecture:** New module `alfredo/reminders.py` that wraps the `reminders` CLI behind the injectable `run` (just like wacli/gws → testable with fakes). Orchestrator `alfredo/reminders_sync.py` that reconciles (reads the list, maps by `[alfredo:<id>]` marker in the notes) and pushes. An idempotent migration adds columns to `items`. The classifier adds an `urgency` field. The `reminders_sync` step is inserted into `run_pipeline` after `store`, with error isolation; the WhatsApp notifier is trimmed down to uncertain items + upcoming notices.
 
-**Tech Stack:** Python 3.14 (stdlib: `sqlite3`, `subprocess`, `json`, `re`), `pytest` (dev), CLI externa `reminders` (`keith/reminders-cli`), además de `wacli`/`gws-personal`/`claude` de Fase 1.
+**Tech Stack:** Python 3.14 (stdlib: `sqlite3`, `subprocess`, `json`, `re`), `pytest` (dev), external CLI `reminders` (`keith/reminders-cli`), plus `wacli`/`gws-personal`/`claude` from Phase 1.
 
 ## Global Constraints
 
-- Todo el código vive en `/Users/ramiroaraujo/Development/alfredo`. Se construye sobre Fase 1 (módulos existentes: `config`, `shell`, `db`, `sources/*`, `collector`, `classifier`, `store`, `notifier`, `cli`).
-- Idioma del proyecto: español (Argentina).
-- Runtime: stdlib de Python + CLIs externas (`wacli`, `gws-personal`, `claude`, y ahora `reminders`). `pytest` es dev-only.
-- Tests con `.venv/bin/python -m pytest` desde la raíz del repo. El borde `reminders` se testea con `run` fake (sin tocar la app real ni requerir reminders-cli instalado).
-- Privacidad: ningún dato familiar real en archivos trackeados; tests 100% sintéticos. El `local_config` fixture y los fixtures JSON ya existen.
-- Lista de Reminders: nombre exacto **"Alfredo"**.
-- Sync two-way: completar reminder → item `done`; borrar reminder → item `dismissed`. SQLite es source of truth.
-- Mapeo item↔reminder: marcador `[alfredo:<item_id>]` embebido en las notas del reminder.
-- Urgencia → `--priority` de reminders-cli (acepta `none|low|medium|high` directo).
-- `reminders_sync` NO debe abortar el pipeline si la CLI/TCC falla: try/except, loguear a stderr, seguir.
-- Binario configurable: `config.REMINDERS_BIN = os.environ.get("ALFREDO_REMINDERS_BIN", "reminders")`.
-- reminders-cli JSON (`show --format json --include-completed`) emite por reminder: `externalId`, `isCompleted`, `notes`, `title`, `priority`, `dueDate`, `completionDate` (verificado en el source). `complete`/`delete` aceptan el `externalId`. `new-list <name>` crea lista. `add <list> <title> --notes --due-date --priority` crea.
+- All code lives in `/Users/ramiroaraujo/Development/alfredo`. It builds on top of Phase 1 (existing modules: `config`, `shell`, `db`, `sources/*`, `collector`, `classifier`, `store`, `notifier`, `cli`).
+- Project language: Spanish (Argentina).
+- Runtime: Python stdlib + external CLIs (`wacli`, `gws-personal`, `claude`, and now `reminders`). `pytest` is dev-only.
+- Tests run with `.venv/bin/python -m pytest` from the repo root. The `reminders` edge is tested with a fake `run` (without touching the real app or requiring reminders-cli to be installed).
+- Privacy: no real family data in tracked files; tests are 100% synthetic. The `local_config` fixture and the JSON fixtures already exist.
+- Reminders list: exact name **"Alfredo"**.
+- Two-way sync: complete reminder → item `done`; delete reminder → item `dismissed`. SQLite is the source of truth.
+- item↔reminder mapping: `[alfredo:<item_id>]` marker embedded in the reminder's notes.
+- Urgency → reminders-cli's `--priority` (accepts `none|low|medium|high` directly).
+- `reminders_sync` must NOT abort the pipeline if the CLI/TCC fails: try/except, log to stderr, continue.
+- Configurable binary: `config.REMINDERS_BIN = os.environ.get("ALFREDO_REMINDERS_BIN", "reminders")`.
+- reminders-cli JSON (`show --format json --include-completed`) emits per reminder: `externalId`, `isCompleted`, `notes`, `title`, `priority`, `dueDate`, `completionDate` (verified in the source). `complete`/`delete` accept the `externalId`. `new-list <name>` creates a list. `add <list> <title> --notes --due-date --priority` creates one.
 
 ---
 
-### Task 1: Migración de schema (columnas reminder/urgency)
+### Task 1: Schema migration (reminder/urgency columns)
 
 **Files:**
-- Modify: `alfredo/schema.sql` (items: + columnas para DBs nuevas)
-- Modify: `alfredo/db.py` (agregar `_migrate(conn)` idempotente, llamarlo desde `init_db`)
-- Test: `tests/test_db.py` (agregar 2 tests)
+- Modify: `alfredo/schema.sql` (items: + columns for new DBs)
+- Modify: `alfredo/db.py` (add idempotent `_migrate(conn)`, call it from `init_db`)
+- Test: `tests/test_db.py` (add 2 tests)
 
 **Interfaces:**
-- Consumes: `db.connect`, `db.init_db` (de Fase 1).
-- Produces: `items` tiene columnas `reminder_id TEXT`, `reminder_synced_at TEXT`, `urgency TEXT`. `init_db` migra DBs viejas idempotentemente.
+- Consumes: `db.connect`, `db.init_db` (from Phase 1).
+- Produces: `items` has columns `reminder_id TEXT`, `reminder_synced_at TEXT`, `urgency TEXT`. `init_db` migrates old DBs idempotently.
 
-- [ ] **Step 1: Agregar las columnas a `alfredo/schema.sql`** (en el `CREATE TABLE items`, antes de `created_at`)
+- [ ] **Step 1: Add the columns to `alfredo/schema.sql`** (in `CREATE TABLE items`, before `created_at`)
 
-Reemplazar la línea `  source_excerpt TEXT,` por:
+Replace the line `  source_excerpt TEXT,` with:
 
 ```sql
   source_excerpt TEXT,
@@ -47,7 +47,7 @@ Reemplazar la línea `  source_excerpt TEXT,` por:
   urgency        TEXT,
 ```
 
-- [ ] **Step 2: Escribir el test que falla — agregar a `tests/test_db.py`**
+- [ ] **Step 2: Write the failing test — add to `tests/test_db.py`**
 
 ```python
 def test_init_db_has_reminder_columns(tmp_db):
@@ -59,27 +59,27 @@ def test_init_db_has_reminder_columns(tmp_db):
 
 def test_migrate_adds_columns_to_old_items_table(tmp_db):
     conn = db.connect()
-    # Simula un schema viejo de items sin las columnas nuevas. Incluye status y
-    # due_date porque schema.sql crea índices sobre esas columnas (idx_items_status,
-    # idx_items_due) y el executescript incondicional de init_db los recrea.
+    # Simulates an old items schema without the new columns. Includes status and
+    # due_date because schema.sql creates indexes on those columns (idx_items_status,
+    # idx_items_due) and init_db's unconditional executescript recreates them.
     conn.executescript(
         "CREATE TABLE items (id INTEGER PRIMARY KEY, channel_id INTEGER, "
         "kind TEXT, status TEXT, title TEXT, due_date TEXT, source_ref TEXT)"
     )
     conn.commit()
-    db.init_db(conn)  # debe migrar sin romper
+    db.init_db(conn)  # must migrate without breaking
     cols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
     assert {"reminder_id", "reminder_synced_at", "urgency"} <= cols
 ```
 
-- [ ] **Step 3: Correr y verificar que fallan**
+- [ ] **Step 3: Run and verify they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_db.py -k "reminder_columns or migrate" -v`
-Expected: FAIL (`test_migrate...` falla porque las columnas no se agregan a la tabla vieja; el otro pasa solo si ya editaste schema.sql).
+Expected: FAIL (`test_migrate...` fails because the columns aren't added to the old table; the other only passes if you already edited schema.sql).
 
-- [ ] **Step 4: Implementar `_migrate` en `alfredo/db.py`**
+- [ ] **Step 4: Implement `_migrate` in `alfredo/db.py`**
 
-Agregar la función y llamarla desde `init_db`:
+Add the function and call it from `init_db`:
 
 ```python
 _ITEM_COLUMNS = (
@@ -90,15 +90,15 @@ _ITEM_COLUMNS = (
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    """Agrega columnas nuevas a items si faltan (idempotente, para DBs viejas).
-    No commitea: init_db es dueño del commit."""
+    """Adds new columns to items if they're missing (idempotent, for old DBs).
+    Does not commit: init_db owns the commit."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
     for name, decl in _ITEM_COLUMNS:
         if name not in cols:
             conn.execute(f"ALTER TABLE items ADD COLUMN {name} {decl}")
 ```
 
-Modificar `init_db` para llamar a `_migrate` al final. **Importante:** el `executescript` es INCONDICIONAL (no ramificar según si `items` existe). Es seguro porque `schema.sql` usa `CREATE TABLE/INDEX IF NOT EXISTS` y todos los índices son sobre columnas que ya existen en DBs reales:
+Modify `init_db` to call `_migrate` at the end. **Important:** the `executescript` is UNCONDITIONAL (do not branch on whether `items` exists). It's safe because `schema.sql` uses `CREATE TABLE/INDEX IF NOT EXISTS` and all indexes are on columns that already exist in real DBs:
 
 ```python
 def init_db(conn: sqlite3.Connection) -> None:
@@ -107,51 +107,51 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.commit()
 ```
 
-- [ ] **Step 5: Correr y verificar que pasan**
+- [ ] **Step 5: Run and verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_db.py -v`
-Expected: PASS (todos los de db, incluidos los 2 nuevos).
+Expected: PASS (all db tests, including the 2 new ones).
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add alfredo/schema.sql alfredo/db.py tests/test_db.py
-git commit -m "feat: migración de items (reminder_id, reminder_synced_at, urgency)"
+git commit -m "feat: migrate items (reminder_id, reminder_synced_at, urgency)"
 ```
 
 ---
 
-### Task 2: Campo `urgency` en el classifier
+### Task 2: `urgency` field in the classifier
 
 **Files:**
-- Modify: `alfredo/classifier_prompt.md` (rúbrica: + campo urgency)
-- Modify: `alfredo/classifier.py` (Verdict + mapeo)
-- Test: `tests/test_classifier.py` (agregar 2 tests)
+- Modify: `alfredo/classifier_prompt.md` (rubric: + urgency field)
+- Modify: `alfredo/classifier.py` (Verdict + mapping)
+- Test: `tests/test_classifier.py` (add 2 tests)
 
 **Interfaces:**
-- Consumes: `classifier.classify`, `classifier.Verdict` (de Fase 1).
-- Produces: `Verdict.urgency: str` (uno de `none|low|medium|high`, default `"none"`). El prompt pide `urgency`.
+- Consumes: `classifier.classify`, `classifier.Verdict` (from Phase 1).
+- Produces: `Verdict.urgency: str` (one of `none|low|medium|high`, default `"none"`). The prompt asks for `urgency`.
 
-- [ ] **Step 1: Actualizar `alfredo/classifier_prompt.md`**
+- [ ] **Step 1: Update `alfredo/classifier_prompt.md`**
 
-En el objeto de campos, reemplazar la línea que termina en `"agent_question": "<solo si dudoso, sino null>"}` por:
+In the fields object, replace the line ending in `"agent_question": "<solo si uncertain, sino null>"}` with:
 
 ```
- "confidence": 0.0, "agent_question": "<solo si dudoso, sino null>",
+ "confidence": 0.0, "agent_question": "<solo si uncertain, sino null>",
  "urgency": "none|low|medium|high"}
 ```
 
-Y agregar, antes de la línea `SALIDA: SOLO un array JSON válido.`, este bloque:
+And add, before the line `SALIDA: SOLO un array JSON válido.`, this block:
 
 ```
 Urgencia (campo `urgency`): juzgá por tono y deadlines, aunque no haya fecha:
 - "high": vencido, hoy, "urgente", "antes del viernes", "sin falta".
 - "medium": esta semana, fecha próxima, importante pero no inmediato.
 - "low": sin apuro, "cuando puedas".
-- "none": ruido o sin urgencia (avisos sin acción).
+- "none": noise o sin urgencia (avisos sin acción).
 ```
 
-- [ ] **Step 2: Escribir el test que falla — agregar a `tests/test_classifier.py`**
+- [ ] **Step 2: Write the failing test — add to `tests/test_classifier.py`**
 
 ```python
 def _envelope(rows):
@@ -161,7 +161,7 @@ def _envelope(rows):
 
 def test_classify_extracts_urgency():
     def run(args, **kw):
-        return _envelope([{"ref": "M1", "kind": "accion", "title": "T",
+        return _envelope([{"ref": "M1", "kind": "action", "title": "T",
                            "urgency": "high", "confidence": 0.9}])
     v = classifier.classify([_cand("M1", "x")], today="2026-06-21", run=run)
     assert v[0].urgency == "high"
@@ -169,27 +169,27 @@ def test_classify_extracts_urgency():
 
 def test_classify_urgency_defaults_none():
     def run(args, **kw):
-        return _envelope([{"ref": "M1", "kind": "accion", "title": "T",
+        return _envelope([{"ref": "M1", "kind": "action", "title": "T",
                            "confidence": 0.9}])
     v = classifier.classify([_cand("M1", "x")], today="2026-06-21", run=run)
     assert v[0].urgency == "none"
 ```
 
-- [ ] **Step 3: Correr y verificar que fallan**
+- [ ] **Step 3: Run and verify they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_classifier.py -k urgency -v`
-Expected: FAIL (`Verdict` no tiene `urgency`).
+Expected: FAIL (`Verdict` doesn't have `urgency`).
 
-- [ ] **Step 4: Implementar en `alfredo/classifier.py`**
+- [ ] **Step 4: Implement in `alfredo/classifier.py`**
 
-Agregar el campo al dataclass `Verdict` (después de `agent_question`):
+Add the field to the `Verdict` dataclass (after `agent_question`):
 
 ```python
     agent_question: str | None = None
     urgency: str = "none"
 ```
 
-En `_classify_chunk`, dentro del `verdicts.append(Verdict(...))`, agregar el mapeo de urgency. Reemplazar la construcción del Verdict por:
+In `_classify_chunk`, inside the `verdicts.append(Verdict(...))`, add the urgency mapping. Replace the Verdict construction with:
 
 ```python
         urgency = (r.get("urgency") or "none").lower()
@@ -212,40 +212,40 @@ En `_classify_chunk`, dentro del `verdicts.append(Verdict(...))`, agregar el map
         ))
 ```
 
-- [ ] **Step 5: Correr y verificar que pasan**
+- [ ] **Step 5: Run and verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_classifier.py -v`
-Expected: PASS (los previos + 2 nuevos).
+Expected: PASS (the previous ones + 2 new ones).
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add alfredo/classifier_prompt.md alfredo/classifier.py tests/test_classifier.py
-git commit -m "feat: classifier juzga urgency (none/low/medium/high)"
+git commit -m "feat: classifier judges urgency (none/low/medium/high)"
 ```
 
 ---
 
-### Task 3: Persistir `urgency` + helpers de reminder en store
+### Task 3: Persist `urgency` + reminder helpers in store
 
 **Files:**
-- Modify: `alfredo/store.py` (apply_verdicts persiste urgency; + `mark_reminder_pushed`, `set_reminder_id`)
-- Test: `tests/test_store.py` (agregar 3 tests)
+- Modify: `alfredo/store.py` (apply_verdicts persists urgency; + `mark_reminder_pushed`, `set_reminder_id`)
+- Test: `tests/test_store.py` (add 3 tests)
 
 **Interfaces:**
-- Consumes: `store.apply_verdicts` (de Fase 1), `classifier.Verdict` (ahora con `urgency`).
+- Consumes: `store.apply_verdicts` (from Phase 1), `classifier.Verdict` (now with `urgency`).
 - Produces:
-  - `apply_verdicts` guarda `urgency` en `items`.
-  - `store.mark_reminder_pushed(conn, item_id: int) -> None` — setea `reminder_synced_at = datetime('now')`.
-  - `store.set_reminder_id(conn, item_id: int, reminder_id: str) -> None` — setea `reminder_id`.
+  - `apply_verdicts` saves `urgency` into `items`.
+  - `store.mark_reminder_pushed(conn, item_id: int) -> None` — sets `reminder_synced_at = datetime('now')`.
+  - `store.set_reminder_id(conn, item_id: int, reminder_id: str) -> None` — sets `reminder_id`.
 
-- [ ] **Step 1: Escribir el test que falla — agregar a `tests/test_store.py`**
+- [ ] **Step 1: Write the failing test — add to `tests/test_store.py`**
 
 ```python
 def test_apply_verdicts_persists_urgency(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1", "2026-06-20T10:00:00Z")]
-    v = [Verdict(source_ref="M1", kind="accion", status="open",
+    v = [Verdict(source_ref="M1", kind="action", status="open",
                  title="T", confidence=0.9, urgency="high")]
     store.apply_verdicts(conn, cands, v)
     row = conn.execute("SELECT urgency FROM items WHERE source_ref='M1'").fetchone()
@@ -255,7 +255,7 @@ def test_apply_verdicts_persists_urgency(tmp_db):
 def test_mark_reminder_pushed_sets_synced_at(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.mark_reminder_pushed(conn, iid)
     row = conn.execute("SELECT reminder_synced_at FROM items WHERE id=?", (iid,)).fetchone()
@@ -265,21 +265,21 @@ def test_mark_reminder_pushed_sets_synced_at(tmp_db):
 def test_set_reminder_id(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.set_reminder_id(conn, iid, "EXT-123")
     row = conn.execute("SELECT reminder_id FROM items WHERE id=?", (iid,)).fetchone()
     assert row["reminder_id"] == "EXT-123"
 ```
 
-- [ ] **Step 2: Correr y verificar que fallan**
+- [ ] **Step 2: Run and verify they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_store.py -k "urgency or reminder" -v`
-Expected: FAIL (urgency no se persiste; funciones no existen).
+Expected: FAIL (urgency isn't persisted; the functions don't exist).
 
-- [ ] **Step 3: Implementar en `alfredo/store.py`**
+- [ ] **Step 3: Implement in `alfredo/store.py`**
 
-En `apply_verdicts`, agregar `urgency` a la columna y al value del INSERT. Reemplazar el bloque INSERT por:
+In `apply_verdicts`, add `urgency` to the column and to the INSERT value. Replace the INSERT block with:
 
 ```python
         cur = conn.execute(
@@ -295,7 +295,7 @@ En `apply_verdicts`, agregar `urgency` a la columna y al value del INSERT. Reemp
         )
 ```
 
-Agregar al final del archivo:
+Add at the end of the file:
 
 ```python
 def mark_reminder_pushed(conn, item_id: int) -> None:
@@ -311,16 +311,16 @@ def set_reminder_id(conn, item_id: int, reminder_id: str) -> None:
     conn.commit()
 ```
 
-- [ ] **Step 4: Correr y verificar que pasan**
+- [ ] **Step 4: Run and verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_store.py -v`
-Expected: PASS (previos + 3 nuevos).
+Expected: PASS (previous ones + 3 new ones).
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add alfredo/store.py tests/test_store.py
-git commit -m "feat: store persiste urgency + helpers de reminder (pushed/id)"
+git commit -m "feat: store persists urgency + reminder helpers (pushed/id)"
 ```
 
 ---
@@ -342,15 +342,15 @@ git commit -m "feat: store persiste urgency + helpers de reminder (pushed/id)"
   - `reminders.complete_reminder(external_id, *, run=run_cmd) -> None`
   - `reminders.delete_reminder(external_id, *, run=run_cmd) -> None`
 
-- [ ] **Step 1: Agregar `REMINDERS_BIN` a `alfredo/config.py`**
+- [ ] **Step 1: Add `REMINDERS_BIN` to `alfredo/config.py`**
 
-Después de `CLAUDE_BIN = ...`:
+After `CLAUDE_BIN = ...`:
 
 ```python
 REMINDERS_BIN = os.environ.get("ALFREDO_REMINDERS_BIN", "reminders")
 ```
 
-- [ ] **Step 2: Escribir el test que falla — `tests/test_reminders.py`**
+- [ ] **Step 2: Write the failing test — `tests/test_reminders.py`**
 
 ```python
 import json
@@ -433,15 +433,15 @@ def test_complete_and_delete_use_external_id():
     assert captured[1] == [reminders.config.REMINDERS_BIN, "delete", "Alfredo", "E9"]
 ```
 
-- [ ] **Step 3: Correr y verificar que falla**
+- [ ] **Step 3: Run and verify it fails**
 
 Run: `.venv/bin/python -m pytest tests/test_reminders.py -v`
 Expected: FAIL (`No module named 'alfredo.reminders'`).
 
-- [ ] **Step 4: Implementar `alfredo/reminders.py`**
+- [ ] **Step 4: Implement `alfredo/reminders.py`**
 
 ```python
-"""Wrapper de reminders-cli (keith/reminders-cli) detrás del run inyectable."""
+"""Wrapper for reminders-cli (keith/reminders-cli) behind the injectable run."""
 from __future__ import annotations
 
 import json
@@ -496,7 +496,7 @@ def delete_reminder(external_id: str, *, run: Runner = run_cmd) -> None:
     run([config.REMINDERS_BIN, "delete", LIST_NAME, external_id])
 ```
 
-- [ ] **Step 5: Correr y verificar que pasan**
+- [ ] **Step 5: Run and verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_reminders.py -v`
 Expected: PASS (7 passed).
@@ -505,12 +505,12 @@ Expected: PASS (7 passed).
 
 ```bash
 git add alfredo/config.py alfredo/reminders.py tests/test_reminders.py
-git commit -m "feat: wrapper reminders-cli (ensure_list/add/list/complete/delete)"
+git commit -m "feat: reminders-cli wrapper (ensure_list/add/list/complete/delete)"
 ```
 
 ---
 
-### Task 5: Orquestador `alfredo/reminders_sync.py`
+### Task 5: Orchestrator `alfredo/reminders_sync.py`
 
 **Files:**
 - Create: `alfredo/reminders_sync.py`
@@ -519,10 +519,10 @@ git commit -m "feat: wrapper reminders-cli (ensure_list/add/list/complete/delete
 **Interfaces:**
 - Consumes: `reminders.*`, `store.mark_item`, `store.mark_reminder_pushed`, `store.set_reminder_id`, `db` (conn), `Runner`.
 - Produces:
-  - `reminders_sync.sync(conn, *, run=run_cmd) -> dict` con `{"pushed": int, "done": int, "dismissed": int}`.
-  - `reminders_sync.build_notes(detail, channel_name, item_id) -> str` (helper, marcador `[alfredo:<id>]`).
+  - `reminders_sync.sync(conn, *, run=run_cmd) -> dict` with `{"pushed": int, "done": int, "dismissed": int}`.
+  - `reminders_sync.build_notes(detail, channel_name, item_id) -> str` (helper, `[alfredo:<id>]` marker).
 
-- [ ] **Step 1: Escribir el test que falla — `tests/test_reminders_sync.py`**
+- [ ] **Step 1: Write the failing test — `tests/test_reminders_sync.py`**
 
 ```python
 import json
@@ -544,7 +544,7 @@ def _accion(conn, ref, title, urgency="none"):
         [Candidate.from_text(channel_kind="whatsapp", channel_ext_id="x@g.us",
             channel_name="Grupo X", source_ref=ref, sender="J",
             ts="2026-06-20T10:00:00Z", text="t")],
-        [Verdict(source_ref=ref, kind="accion", status="open", title=title,
+        [Verdict(source_ref=ref, kind="action", status="open", title=title,
                  confidence=0.9, urgency=urgency)])
     return conn.execute("SELECT id FROM items WHERE source_ref=?", (ref,)).fetchone()[0]
 
@@ -566,10 +566,10 @@ def test_sync_pushes_open_accion(tmp_db):
     calls = []
     res = reminders_sync.sync(conn, run=make_run("[]", calls))
     assert res["pushed"] == 1
-    # se marcó como pusheado
+    # it was marked as pushed
     assert conn.execute("SELECT reminder_synced_at FROM items WHERE id=?",
                         (iid,)).fetchone()[0] is not None
-    # el add lleva el marcador y la prioridad
+    # the add carries the marker and the priority
     add = [c for c in calls if "add" in c][0]
     assert f"[alfredo:{iid}]" in add[add.index("--notes") + 1]
     assert add[add.index("--priority") + 1] == "high"
@@ -589,7 +589,7 @@ def test_sync_reconcile_deleted_marks_dismissed(tmp_db):
     conn = _setup(tmp_db)
     iid = _accion(conn, "M1", "T")
     store.mark_reminder_pushed(conn, iid)
-    # lista vacía → el reminder fue borrado
+    # empty list → the reminder was deleted
     reminders_sync.sync(conn, run=make_run("[]", []))
     assert conn.execute("SELECT status FROM items WHERE id=?",
                         (iid,)).fetchone()[0] == "dismissed"
@@ -610,7 +610,7 @@ def test_sync_forward_completes_done_item(tmp_db):
     conn = _setup(tmp_db)
     iid = _accion(conn, "M1", "T")
     store.mark_reminder_pushed(conn, iid)
-    store.mark_item(conn, iid, "done")  # marcado done por CLI
+    store.mark_item(conn, iid, "done")  # marked done via CLI
     lst = json.dumps([{"externalId": "E1", "isCompleted": False,
                        "notes": f"[alfredo:{iid}]", "title": "T"}])
     calls = []
@@ -618,15 +618,15 @@ def test_sync_forward_completes_done_item(tmp_db):
     assert any("complete" in c and "E1" in c for c in calls)
 ```
 
-- [ ] **Step 2: Correr y verificar que falla**
+- [ ] **Step 2: Run and verify it fails**
 
 Run: `.venv/bin/python -m pytest tests/test_reminders_sync.py -v`
 Expected: FAIL (`No module named 'alfredo.reminders_sync'`).
 
-- [ ] **Step 3: Implementar `alfredo/reminders_sync.py`**
+- [ ] **Step 3: Implement `alfredo/reminders_sync.py`**
 
 ```python
-"""Orquestador de sincronización con Mac Reminders (two-way)."""
+"""Orchestrator for syncing with Mac Reminders (two-way)."""
 from __future__ import annotations
 
 import re
@@ -658,7 +658,7 @@ def sync(conn, *, run: Runner = run_cmd) -> dict:
 
     pushed = done = dismissed = 0
 
-    # Reconcile (reverse): items pusheados que siguen open en Alfredo.
+    # Reconcile (reverse): pushed items that are still open in Alfredo.
     for row in conn.execute(
         "SELECT id, reminder_id FROM items "
         "WHERE reminder_synced_at IS NOT NULL AND status='open'"
@@ -673,7 +673,7 @@ def sync(conn, *, run: Runner = run_cmd) -> dict:
         elif not row["reminder_id"] and rem["external_id"]:
             store.set_reminder_id(conn, row["id"], rem["external_id"])
 
-    # Forward de acciones por CLI: items done/dismissed cuyo reminder sigue vivo sin reflejar.
+    # Forward of CLI-driven actions: done/dismissed items whose reminder is still alive and not reflected.
     for row in conn.execute(
         "SELECT id, status FROM items "
         "WHERE status IN ('done','dismissed') AND reminder_synced_at IS NOT NULL"
@@ -686,12 +686,12 @@ def sync(conn, *, run: Runner = run_cmd) -> dict:
         elif row["status"] == "dismissed":
             reminders.delete_reminder(rem["external_id"], run=run)
 
-    # Push (forward): acciones open sin pushear.
+    # Push (forward): open actions not yet pushed.
     for row in conn.execute(
         "SELECT i.id, i.title, i.detail, i.due_date, i.due_time, i.urgency, "
         "       c.name AS channel "
         "FROM items i JOIN channels c ON c.id = i.channel_id "
-        "WHERE i.status='open' AND i.kind='accion' AND i.reminder_synced_at IS NULL"
+        "WHERE i.status='open' AND i.kind='action' AND i.reminder_synced_at IS NULL"
     ).fetchall():
         reminders.add_reminder(
             title=row["title"],
@@ -707,7 +707,7 @@ def sync(conn, *, run: Runner = run_cmd) -> dict:
     return {"pushed": pushed, "done": done, "dismissed": dismissed}
 ```
 
-- [ ] **Step 4: Correr y verificar que pasan**
+- [ ] **Step 4: Run and verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_reminders_sync.py -v`
 Expected: PASS (5 passed).
@@ -716,32 +716,32 @@ Expected: PASS (5 passed).
 
 ```bash
 git add alfredo/reminders_sync.py tests/test_reminders_sync.py
-git commit -m "feat: reminders_sync (reconcile two-way + push de acciones)"
+git commit -m "feat: reminders_sync (two-way reconcile + push actions)"
 ```
 
 ---
 
-### Task 6: Recortar el notifier (WhatsApp solo "a revisar")
+### Task 6: Trim the notifier (WhatsApp only "to review")
 
 **Files:**
-- Modify: `alfredo/notifier.py` (build_digest: solo pending_review + avisos próximos)
-- Test: `tests/test_notifier.py` (actualizar tests)
+- Modify: `alfredo/notifier.py` (build_digest: only pending_review + upcoming notices)
+- Test: `tests/test_notifier.py` (update tests)
 
 **Interfaces:**
-- Consumes: `notifier.build_digest`, `notifier.notify` (de Fase 1).
-- Produces: `build_digest` cuenta `pending_review` + items `aviso`/`open` con `due_date` dentro de `DUE_SOON_DAYS`. Las acciones ya NO se cuentan (van a Reminders).
+- Consumes: `notifier.build_digest`, `notifier.notify` (from Phase 1).
+- Produces: `build_digest` counts `pending_review` + `notice`/`open` items with `due_date` within `DUE_SOON_DAYS`. Actions are NO longer counted (they go to Reminders).
 
-- [ ] **Step 1: Actualizar el test existente y agregar uno — en `tests/test_notifier.py`**
+- [ ] **Step 1: Update the existing test and add one — in `tests/test_notifier.py`**
 
-Reemplazar `test_build_digest_counts_review_and_due_soon` por:
+Replace `test_build_digest_counts_review_and_due_soon` with:
 
 ```python
 def test_build_digest_counts_review_and_due_soon_avisos(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1"), _cand("M2")], [
-        Verdict(source_ref="M1", kind="dudoso", status="pending_review",
+        Verdict(source_ref="M1", kind="uncertain", status="pending_review",
                 title="¿Reunión?", confidence=0.4, agent_question="¿quién?"),
-        Verdict(source_ref="M2", kind="aviso", status="open",
+        Verdict(source_ref="M2", kind="notice", status="open",
                 title="Acto fin de año", due_date="2026-06-22", confidence=0.9),
     ])
     digest = notifier.build_digest(conn, today="2026-06-21")
@@ -752,61 +752,61 @@ def test_build_digest_counts_review_and_due_soon_avisos(tmp_db):
 
 def test_build_digest_ignores_open_acciones(tmp_db):
     conn = _setup(tmp_db)
-    # Una acción open con fecha próxima NO debe disparar el digest (va a Reminders).
+    # An open action with an upcoming date must NOT trigger the digest (it goes to Reminders).
     store.apply_verdicts(conn, [_cand("M1")], [
-        Verdict(source_ref="M1", kind="accion", status="open",
+        Verdict(source_ref="M1", kind="action", status="open",
                 title="Pagar algo", due_date="2026-06-22", confidence=0.9)])
     assert notifier.build_digest(conn, today="2026-06-21") is None
 ```
 
-- [ ] **Step 2: Correr y verificar que falla**
+- [ ] **Step 2: Run and verify it fails**
 
 Run: `.venv/bin/python -m pytest tests/test_notifier.py -k "avisos or ignores" -v`
-Expected: FAIL (`test_build_digest_ignores_open_acciones` falla: hoy una acción con due_date cuenta).
+Expected: FAIL (`test_build_digest_ignores_open_acciones` fails: currently an action with a due_date counts).
 
-- [ ] **Step 3: Implementar el cambio en `alfredo/notifier.py`**
+- [ ] **Step 3: Implement the change in `alfredo/notifier.py`**
 
-En `build_digest`, reemplazar la query `due_rows` por una que filtre `kind='aviso'`:
+In `build_digest`, replace the `due_rows` query with one that filters `kind='notice'`:
 
 ```python
     due_rows = conn.execute(
         """SELECT title, due_date FROM items
-           WHERE status='open' AND kind='aviso' AND due_date IS NOT NULL
+           WHERE status='open' AND kind='notice' AND due_date IS NOT NULL
              AND due_date >= ? AND due_date <= ?
            ORDER BY due_date ASC""",
         (today, soon),
     ).fetchall()
 ```
 
-(El resto de `build_digest` y `notify` queda igual: cuenta `review` = `pending_review`, y arma el digest si hay algo.)
+(The rest of `build_digest` and `notify` stays the same: counts `review` = `pending_review`, and builds the digest if there's anything.)
 
-- [ ] **Step 4: Correr y verificar que pasan**
+- [ ] **Step 4: Run and verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_notifier.py -v`
-Expected: PASS (los de notifier, con los tests actualizados).
+Expected: PASS (the notifier tests, with the updated tests).
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add alfredo/notifier.py tests/test_notifier.py
-git commit -m "feat: notifier WhatsApp solo cuenta dudosos + avisos próximos"
+git commit -m "feat: WhatsApp notifier only counts uncertain items + upcoming notices"
 ```
 
 ---
 
-### Task 7: Integrar `reminders_sync` en el pipeline
+### Task 7: Integrate `reminders_sync` into the pipeline
 
 **Files:**
-- Modify: `alfredo/cli.py` (`run_pipeline`: + paso reminders_sync con aislamiento de errores)
-- Test: `tests/test_cli.py` (actualizar el end-to-end)
+- Modify: `alfredo/cli.py` (`run_pipeline`: + reminders_sync step with error isolation)
+- Test: `tests/test_cli.py` (update the end-to-end)
 
 **Interfaces:**
-- Consumes: `reminders_sync.sync`, `cli.run_pipeline` (de Fase 1).
-- Produces: `run_pipeline` corre `reminders_sync.sync` después de `advance_watermarks` (try/except), antes de `notify`. Devuelve `{"candidates","items","reminders","notified"}`.
+- Consumes: `reminders_sync.sync`, `cli.run_pipeline` (from Phase 1).
+- Produces: `run_pipeline` runs `reminders_sync.sync` after `advance_watermarks` (try/except), before `notify`. Returns `{"candidates","items","reminders","notified"}`.
 
-- [ ] **Step 1: Actualizar el test end-to-end — en `tests/test_cli.py`**
+- [ ] **Step 1: Update the end-to-end test — in `tests/test_cli.py`**
 
-Reemplazar el cuerpo de la función `run` dentro de `test_run_pipeline_end_to_end` y agregar la aserción de reminders. La nueva versión completa del test:
+Replace the body of the `run` function inside `test_run_pipeline_end_to_end` and add the reminders assertion. The complete new version of the test:
 
 ```python
 def test_run_pipeline_end_to_end(tmp_db):
@@ -836,21 +836,21 @@ def test_run_pipeline_end_to_end(tmp_db):
     res = cli.run_pipeline(conn, run=run,
                            now=datetime(2026, 6, 21, tzinfo=timezone.utc))
     assert res["items"] >= 1
-    # La acción clasificada se pusheó a Reminders.
+    # The classified action was pushed to Reminders.
     assert res["reminders"]["pushed"] >= 1
     assert conn.execute(
         "SELECT count(*) FROM items WHERE reminder_synced_at IS NOT NULL"
     ).fetchone()[0] >= 1
 ```
 
-- [ ] **Step 2: Correr y verificar que falla**
+- [ ] **Step 2: Run and verify it fails**
 
 Run: `.venv/bin/python -m pytest tests/test_cli.py::test_run_pipeline_end_to_end -v`
-Expected: FAIL (`res["reminders"]` no existe).
+Expected: FAIL (`res["reminders"]` doesn't exist).
 
-- [ ] **Step 3: Implementar en `alfredo/cli.py`**
+- [ ] **Step 3: Implement in `alfredo/cli.py`**
 
-Agregar el import al inicio (con los otros imports de alfredo):
+Add the import at the top (with the other alfredo imports):
 
 ```python
 import sys
@@ -858,9 +858,9 @@ import sys
 from alfredo import classifier, collector, db, discovery, notifier, reminders_sync, store
 ```
 
-(Si `import sys` ya está, no duplicar; agregar `reminders_sync` a la línea de imports de alfredo.)
+(If `import sys` is already there, don't duplicate it; add `reminders_sync` to the alfredo imports line.)
 
-Reemplazar el cuerpo de `run_pipeline` por:
+Replace the body of `run_pipeline` with:
 
 ```python
 def run_pipeline(conn, *, run: Runner = run_cmd, now=None, notify: bool = True) -> dict:
@@ -877,7 +877,7 @@ def run_pipeline(conn, *, run: Runner = run_cmd, now=None, notify: bool = True) 
     sync_res = {"pushed": 0, "done": 0, "dismissed": 0}
     try:
         sync_res = reminders_sync.sync(conn, run=run)
-    except Exception as e:  # no abortar el pipeline si Reminders/TCC falla
+    except Exception as e:  # don't abort the pipeline if Reminders/TCC fails
         print(f"reminders_sync falló (¿permiso de Recordatorios?): {e}", file=sys.stderr)
 
     notified = notifier.notify(conn, today=today, run=run) if notify else False
@@ -885,83 +885,83 @@ def run_pipeline(conn, *, run: Runner = run_cmd, now=None, notify: bool = True) 
             "reminders": sync_res, "notified": notified}
 ```
 
-- [ ] **Step 4: Correr y verificar que pasan**
+- [ ] **Step 4: Run and verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_cli.py -v`
-Expected: PASS (incluido el end-to-end actualizado).
+Expected: PASS (including the updated end-to-end).
 
-- [ ] **Step 5: Correr toda la suite**
+- [ ] **Step 5: Run the whole suite**
 
 Run: `.venv/bin/python -m pytest -q`
-Expected: PASS (todos: Fase 1 + Fase 2).
+Expected: PASS (all: Phase 1 + Phase 2).
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add alfredo/cli.py tests/test_cli.py
-git commit -m "feat: integrar reminders_sync en run_pipeline (con aislamiento de errores)"
+git commit -m "feat: integrate reminders_sync into run_pipeline (with error isolation)"
 ```
 
 ---
 
-### Task 8: Closeout — instalar reminders-cli, validar, cron, merge (MANUAL, con el usuario)
+### Task 8: Closeout — install reminders-cli, validate, cron, merge (MANUAL, with the user)
 
-> Esta tarea tiene **efectos reales** (instala software, modifica el LaunchAgent, corre el pipeline real que escribe en Reminders y manda WhatsApp). **No la ejecuta un subagente**: se hace interactivamente con el usuario. Pasos:
+> This task has **real effects** (installs software, modifies the LaunchAgent, runs the real pipeline that writes to Reminders and sends WhatsApp). **It is not run by a subagent**: it's done interactively with the user. Steps:
 
-- [ ] **Step 1: Instalar reminders-cli**
+- [ ] **Step 1: Install reminders-cli**
 
 Run: `brew install keith/formulae/reminders-cli`
-Expected: instala el binario `reminders`. Verificar: `reminders --help`.
+Expected: installs the `reminders` binary. Verify: `reminders --help`.
 
-- [ ] **Step 2: Conceder permiso TCC (interactivo)**
+- [ ] **Step 2: Grant TCC permission (interactive)**
 
 Run: `reminders show-lists`
-Expected: macOS pide permiso para acceder a Recordatorios → conceder. Después lista las listas existentes.
+Expected: macOS asks for permission to access Reminders → grant it. Then it lists the existing lists.
 
-- [ ] **Step 3: Corrida real de validación**
+- [ ] **Step 3: Real validation run**
 
 Run: `cd /Users/ramiroaraujo/Development/alfredo && .venv/bin/python -m alfredo run`
-Expected: crea la lista "Alfredo", pushea las ~13 acciones open con prioridad. Verificar en Reminders.app que aparecen con título/fecha/prioridad. Verificar `reminders_sync` en la salida (`pushed` > 0).
+Expected: creates the "Alfredo" list, pushes the ~13 open actions with priority. Verify in Reminders.app that they appear with title/date/priority. Verify `reminders_sync` in the output (`pushed` > 0).
 
-- [ ] **Step 4: Validar two-way**
+- [ ] **Step 4: Validate two-way**
 
-Completar 1 reminder en Reminders.app, borrar otro. Correr de nuevo:
+Complete 1 reminder in Reminders.app, delete another. Run again:
 Run: `.venv/bin/python -m alfredo run`
-Expected: el completado → item `done`; el borrado → item `dismissed`. Verificar: `.venv/bin/python -m alfredo items --status done` y `--status dismissed`.
+Expected: the completed one → item `done`; the deleted one → item `dismissed`. Verify: `.venv/bin/python -m alfredo items --status done` and `--status dismissed`.
 
-- [ ] **Step 5: Cron (Task 12 de Fase 1, diferido) — wrapper + LaunchAgent**
+- [ ] **Step 5: Cron (Phase 1 Task 12, deferred) — wrapper + LaunchAgent**
 
-Seguir Task 12 del plan de Fase 1 (`docs/superpowers/plans/2026-06-21-alfredo-fase1-mvp.md`): crear `scripts/alfredo-cron.sh` (sync wacli → `python -m alfredo run`), backup del plist, modificar `ProgramArguments` del LaunchAgent `com.ramiroaraujo.wacli-sync` para llamar al wrapper, recargar, disparo manual de validación. **Nota TCC:** confirmar que el permiso de Recordatorios funciona desde el contexto del LaunchAgent (correr el wrapper a mano primero; si falla por TCC, conceder permiso al proceso correspondiente).
+Follow Task 12 of the Phase 1 plan (`docs/superpowers/plans/2026-06-21-alfredo-fase1-mvp.md`): create `scripts/alfredo-cron.sh` (sync wacli → `python -m alfredo run`), back up the plist, modify the `ProgramArguments` of the LaunchAgent `com.ramiroaraujo.wacli-sync` to call the wrapper, reload, manual validation trigger. **TCC note:** confirm that the Reminders permission works from the LaunchAgent context (run the wrapper by hand first; if it fails due to TCC, grant permission to the corresponding process).
 
-- [ ] **Step 6: Merge a main**
+- [ ] **Step 6: Merge to main**
 
 ```bash
 cd /Users/ramiroaraujo/Development/alfredo
 git checkout main
-git merge --no-ff alfredo-fase1-mvp -m "merge: Alfredo Fase 1 (MVP) + Fase 2 (Reminders sync)"
+git merge --no-ff alfredo-fase1-mvp -m "merge: Alfredo Phase 1 (MVP) + Phase 2 (Reminders sync)"
 ```
 
 ---
 
-## Self-Review (checklist del autor)
+## Self-Review (author's checklist)
 
 **Spec coverage (2026-06-21-reminders-sync-design.md):**
-- §2 scope solo `accion` → Task 5 push filtra `kind='accion'`. ✓
-- §2 lista dedicada "Alfredo" → Task 4 `ensure_list`/`LIST_NAME`. ✓
-- §2 two-way (completar→done, borrar→dismiss) → Task 5 reconcile. ✓
-- §2 tooling reminders-cli → Task 4 wrapper. ✓
-- §2 urgencia por classifier → Task 2 (+`urgency`) → Task 5 push `--priority`. ✓
-- §2 WhatsApp solo "a revisar" → Task 6. ✓
-- §3.2 migración columnas → Task 1. ✓
-- §3.3 mapeo `[alfredo:<id>]` + backfill external_id → Task 5 (`build_notes`, `_MARKER`, `set_reminder_id`). ✓
+- §2 scope only `action` → Task 5 push filters `kind='action'`. ✓
+- §2 dedicated list "Alfredo" → Task 4 `ensure_list`/`LIST_NAME`. ✓
+- §2 two-way (complete→done, delete→dismiss) → Task 5 reconcile. ✓
+- §2 reminders-cli tooling → Task 4 wrapper. ✓
+- §2 urgency from classifier → Task 2 (+`urgency`) → Task 5 push `--priority`. ✓
+- §2 WhatsApp only "to review" → Task 6. ✓
+- §3.2 column migration → Task 1. ✓
+- §3.3 `[alfredo:<id>]` mapping + external_id backfill → Task 5 (`build_notes`, `_MARKER`, `set_reminder_id`). ✓
 - §3.4 reconcile/forward/push → Task 5. ✓
-- §3.5 urgencia→prioridad → Task 4 `add_reminder` `--priority` + Task 5 pasa `urgency`. ✓
-- §3.6 contenido reminder (notas con marcador, due_date+due_time) → Task 4/5. ✓
-- §3.7 notifier recortado → Task 6. ✓
-- §4 setup/TCC + §5 aislamiento de errores → Task 7 (try/except) + Task 8 (install/permiso). ✓
-- §6 testing (borde detrás de run, unit) → cada task. ✓
-- §8 cron diferido + merge → Task 8. ✓
+- §3.5 urgency→priority → Task 4 `add_reminder` `--priority` + Task 5 passes `urgency`. ✓
+- §3.6 reminder content (notes with marker, due_date+due_time) → Task 4/5. ✓
+- §3.7 trimmed notifier → Task 6. ✓
+- §4 setup/TCC + §5 error isolation → Task 7 (try/except) + Task 8 (install/permission). ✓
+- §6 testing (edge behind run, unit) → each task. ✓
+- §8 deferred cron + merge → Task 8. ✓
 
-**Placeholder scan:** sin TBD/TODO; código y comandos completos. Task 8 es manual por diseño (efectos reales), con pasos concretos.
+**Placeholder scan:** no TBD/TODO; code and commands complete. Task 8 is manual by design (real effects), with concrete steps.
 
-**Type consistency:** `Verdict.urgency: str` (Task 2) ↔ `apply_verdicts` lo persiste (Task 3) ↔ push lee `i.urgency` y lo pasa como `priority` (Task 5) ↔ `add_reminder(priority=...)` (Task 4). `list_reminders` devuelve `{external_id,is_completed,notes,title}` (Task 4) ↔ consumido en `sync` (Task 5). `mark_reminder_pushed`/`set_reminder_id` (Task 3) ↔ usados en `sync` (Task 5). `run_pipeline` devuelve `reminders` (Task 7) ↔ aserción del test end-to-end (Task 7). Consistente.
+**Type consistency:** `Verdict.urgency: str` (Task 2) ↔ `apply_verdicts` persists it (Task 3) ↔ push reads `i.urgency` and passes it as `priority` (Task 5) ↔ `add_reminder(priority=...)` (Task 4). `list_reminders` returns `{external_id,is_completed,notes,title}` (Task 4) ↔ consumed in `sync` (Task 5). `mark_reminder_pushed`/`set_reminder_id` (Task 3) ↔ used in `sync` (Task 5). `run_pipeline` returns `reminders` (Task 7) ↔ end-to-end test assertion (Task 7). Consistent.

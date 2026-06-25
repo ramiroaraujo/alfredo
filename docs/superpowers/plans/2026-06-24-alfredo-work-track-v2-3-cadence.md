@@ -111,8 +111,8 @@ Add the helper (place above `collect_slack_mentions`):
 
 ```python
 def _search_all_pages(query: str, *, token, http=_http, max_pages: int = _SEARCH_MAX_PAGES) -> list[dict]:
-    """search.messages paginado: junta matches de todas las páginas (acotado a max_pages).
-    Tolera respuestas sin messages.paging (las trata como página única)."""
+    """Paginated search.messages: gathers matches from all pages (bounded by max_pages).
+    Tolerates responses without messages.paging (treats them as a single page)."""
     out: list[dict] = []
     page = 1
     while page <= max_pages:
@@ -126,7 +126,7 @@ def _search_all_pages(query: str, *, token, http=_http, max_pages: int = _SEARCH
             break
         page += 1
     else:
-        print(f"slack search: '{query[:40]}' truncado en {max_pages} páginas", file=sys.stderr)
+        print(f"slack search: '{query[:40]}' truncated at {max_pages} pages", file=sys.stderr)
     return out
 ```
 
@@ -135,7 +135,7 @@ Reroute `search_sent_messages` (replace its `slack_call(...)` + return with the 
 ```python
 def search_sent_messages(*, user_id: str, token, http=_http,
                          after_date: str | None) -> list[dict]:
-    """Mensajes propios recientes de Ramiro (para detectar asks sin responder)."""
+    """Ramiro's own recent messages (to detect unanswered asks)."""
     query = f"from:<@{user_id}>"
     if after_date:
         query += f" after:{after_date}"
@@ -311,7 +311,7 @@ In `alfredo/cli.py`, add the flag to the `work run` parser `pwr` (next to `--no-
 
 ```python
     pwr.add_argument("--broad", action="store_true",
-                     help="re-lee la ventana incoming completa (ignora watermarks); 1×/día")
+                     help="re-reads the full incoming window (ignores watermarks); 1×/day")
 ```
 
 and thread it in `_cmd_work_run`:
@@ -321,8 +321,8 @@ def _cmd_work_run(args) -> int:
     from alfredo.work.context import work_conn
     conn = work_conn()
     res = _run_work_pipeline(conn, broad=args.broad)
-    print(f"candidatos={res['candidates']} items_nuevos={res['items']} "
-          f"seguimientos={res['followups']} cerrados={res['followups_closed']}")
+    print(f"candidates={res['candidates']} new_items={res['items']} "
+          f"followups={res['followups']} closed={res['followups_closed']}")
     return 0
 ```
 
@@ -359,18 +359,18 @@ Create `scripts/alfredo-work-cron.sh`:
 
 ```bash
 #!/usr/bin/env bash
-# Cadencia del work-track de Alfredo: corre `alfredo work run` (Slack -> classifier -> store).
-# Lo invocan dos LaunchAgents:
-#   com.ramiroaraujo.alfredo-work        (recurrente 09/13/17/20)  -> sin args (incremental)
-#   com.ramiroaraujo.alfredo-work-broad  (07:00 1x/dia)            -> --broad (re-lee 7d)
-# Pasa "$@" al CLI, asi el mismo wrapper sirve para ambos.
+# Alfredo work-track cadence: runs `alfredo work run` (Slack -> classifier -> store).
+# Invoked by two LaunchAgents:
+#   com.ramiroaraujo.alfredo-work        (recurring 09/13/17/20)   -> no args (incremental)
+#   com.ramiroaraujo.alfredo-work-broad  (07:00 1x/day)            -> --broad (re-reads 7d)
+# Passes "$@" to the CLI, so the same wrapper serves both.
 set -uo pipefail
 
-# launchd arranca con PATH minimo; el pipeline llama claude por subprocess (/opt/homebrew/bin).
+# launchd starts with a minimal PATH; the pipeline calls claude via subprocess (/opt/homebrew/bin).
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-# El token de Slack NO vive en el repo ni en el plist. Se carga de un archivo del
-# usuario (chmod 600) que exporta SLACK_BOT_TOKEN; launchd no hereda el env de la shell.
+# The Slack token does NOT live in the repo or the plist. It is loaded from a user
+# file (chmod 600) that exports SLACK_BOT_TOKEN; launchd does not inherit the shell env.
 SECRETS="$HOME/.alfredo/work.env"
 [ -f "$SECRETS" ] && source "$SECRETS"
 
@@ -379,11 +379,11 @@ PY="$ALFREDO_DIR/.venv/bin/python"
 LOG="$HOME/.alfredo/work-cron.log"
 LOCKDIR="$HOME/.alfredo/work-cron.lock.d"
 
-# Lock portable (macOS no trae flock): mkdir es atomico. Evita que la corrida broad
-# larga choque con una recurrente. Caveat: un kill -9 deja el lock; el trap cubre
-# salidas normales y SIGTERM (lo que manda launchd al descargar el agente).
+# Portable lock (macOS has no flock): mkdir is atomic. Prevents the long broad run
+# from colliding with a recurring one. Caveat: a kill -9 leaves the lock behind; the trap
+# covers normal exits and SIGTERM (what launchd sends when unloading the agent).
 if ! mkdir "$LOCKDIR" 2>/dev/null; then
-  echo "[alfredo-work $(date -u +%FT%TZ)] otra corrida en progreso, salteando" >>"$LOG"
+  echo "[alfredo-work $(date -u +%FT%TZ)] another run in progress, skipping" >>"$LOG"
   exit 0
 fi
 trap 'rmdir "$LOCKDIR" 2>/dev/null' EXIT
@@ -411,14 +411,14 @@ Create `scripts/com.ramiroaraujo.alfredo-work.plist`:
     <key>Label</key>
     <string>com.ramiroaraujo.alfredo-work</string>
 
-    <!-- Pase incremental del work-track (incoming watermark-bounded + follow-up rescan). -->
+    <!-- Incremental work-track pass (incoming watermark-bounded + follow-up rescan). -->
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
         <string>/Users/ramiroaraujo/Development/alfredo/scripts/alfredo-work-cron.sh</string>
     </array>
 
-    <!-- 4x/dia: 09, 13, 17, 20. launchd lo dispara al despertar si la Mac dormia. -->
+    <!-- 4x/day: 09, 13, 17, 20. launchd fires it on wake if the Mac was asleep. -->
     <key>StartCalendarInterval</key>
     <array>
         <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
@@ -450,7 +450,7 @@ Create `scripts/com.ramiroaraujo.alfredo-work-broad.plist`:
     <key>Label</key>
     <string>com.ramiroaraujo.alfredo-work-broad</string>
 
-    <!-- Re-evaluacion diaria: re-lee la ventana incoming completa (7d) ignorando watermarks. -->
+    <!-- Daily re-evaluation: re-reads the full incoming window (7d) ignoring watermarks. -->
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
@@ -458,7 +458,7 @@ Create `scripts/com.ramiroaraujo.alfredo-work-broad.plist`:
         <string>--broad</string>
     </array>
 
-    <!-- 1x/dia a las 07:00, antes del primer pase recurrente. -->
+    <!-- 1x/day at 07:00, before the first recurring pass. -->
     <key>StartCalendarInterval</key>
     <dict><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
 

@@ -692,7 +692,7 @@ git commit -m "feat(work): collect_work orchestration (Slack discovery + history
 - Produces (backward-compatible):
   - `classifier.build_prompt(cands, *, today, dismissed_hints, prompt_path=_PROMPT, context: dict | None = None) -> str` — replaces `{{TODAY}}`, `{{DISMISSED}}`, `{{MESSAGES}}` always, plus every `key` in `context` as `{{key}}`. Default `context` reproduces personal `{"FAMILY_MAP", "PEOPLE_MAP"}`.
   - `classifier.classify(cands, *, today, dismissed_hints=(), run=run_cmd, prompt_path=_PROMPT, context=None)`.
-- The work classifier emits the **same JSON contract** the parser already expects (`ref`, `kind` ∈ accion/aviso/dudoso/ruido, `title`, `detail`, `due_date`, `due_time`, `location`, `amount`, `who`, `confidence`, `agent_question`, `urgency`).
+- The work classifier emits the **same JSON contract** the parser already expects (`ref`, `kind` ∈ action/notice/uncertain/noise, `title`, `detail`, `due_date`, `due_time`, `location`, `amount`, `who`, `confidence`, `agent_question`, `urgency`).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -751,7 +751,7 @@ def build_prompt(cands, *, today, dismissed_hints, prompt_path=_PROMPT, context=
     ]
     dismissed = ""
     if dismissed_hints:
-        dismissed = ("Patrones que el usuario ya descartó antes (tratá similares como ruido):\n"
+        dismissed = ("Patrones que el usuario ya descartó antes (tratá similares como noise):\n"
                      + "\n".join(f"- {h}" for h in dismissed_hints))
     text = (prompt_path.read_text()
             .replace("{{TODAY}}", today)
@@ -788,29 +788,29 @@ Today is {{TODAY}}. You receive Slack messages (DMs, group DMs, and channel @men
 For EACH message decide if it needs a personal action or reply from Ramiro, and return a JSON array.
 
 Per message output an object:
-{"ref": "<the [ref] in brackets>", "kind": "accion|aviso|ruido|dudoso",
+{"ref": "<the [ref] in brackets>", "kind": "action|notice|noise|uncertain",
  "title": "<short imperative>", "detail": "<one line of context or null>",
  "due_date": "YYYY-MM-DD or null", "due_time": "HH:MM or null",
  "location": null, "amount": null, "who": "<who is asking, or null>",
- "confidence": 0.0-1.0, "agent_question": "<why unsure, only for dudoso, else null>",
+ "confidence": 0.0-1.0, "agent_question": "<why unsure, only for uncertain, else null>",
  "urgency": "none|low|medium|high"}
 
 Rubric (work):
-- accion: needs Ramiro to do or answer something — a direct question/request to him, a code/PR/deploy
+- action: needs Ramiro to do or answer something — a direct question/request to him, a code/PR/deploy
   ask, a blocker someone needs him to unblock, a decision only he can make.
-- aviso: a dated work event with no explicit ask (a meeting, a deadline announcement).
-- ruido: FYI, automated notifications, social chatter, things already handled by someone else.
-- dudoso: a real possible ask but you are not sure → kind "dudoso" + agent_question. When unsure,
-  DO NOT guess accion; mark dudoso.
+- notice: a dated work event with no explicit ask (a meeting, a deadline announcement).
+- noise: FYI, automated notifications, social chatter, things already handled by someone else.
+- uncertain: a real possible ask but you are not sure → kind "uncertain" + agent_question. When unsure,
+  DO NOT guess action; mark uncertain.
 
 Context signals:
-- Messages from "Ramiro (vos)" are Ramiro's OWN replies — they are context only, NEVER an accion, and
-  NEVER the ref of an item. If Ramiro already replied resolving the ask, lower urgency or mark ruido.
+- Messages from "Ramiro (vos)" are Ramiro's OWN replies — they are context only, NEVER an action, and
+  NEVER the ref of an item. If Ramiro already replied resolving the ask, lower urgency or mark noise.
 - Resolve relative dates ("tomorrow", "Monday") against each message's `fecha:`, NOT against today.
 
 Anchor urgency to Slack messages directed at Ramiro as high by default.
 
-Resolve any pattern below as ruido:
+Resolve any pattern below as noise:
 {{DISMISSED}}
 
 Messages:
@@ -871,13 +871,13 @@ def test_pipeline_end_to_end(work_db, monkeypatch):
 
     def run(args, **kw):   # claude -p classifier
         return ('{"is_error": false, "result": "[{\\"ref\\": \\"D1:1718900100.000200\\", '
-                '\\"kind\\": \\"accion\\", \\"title\\": \\"Review PR 42\\", \\"urgency\\": \\"high\\"}]"}')
+                '\\"kind\\": \\"action\\", \\"title\\": \\"Review PR 42\\", \\"urgency\\": \\"high\\"}]"}')
 
     res = run_work_pipeline(conn, token="t", http=http, run=run,
                             now=datetime(2024, 6, 21, tzinfo=timezone.utc))
     assert res["items"] == 1
     row = conn.execute("SELECT kind, title, urgency FROM items").fetchone()
-    assert (row["kind"], row["title"], row["urgency"]) == ("accion", "Review PR 42", "high")
+    assert (row["kind"], row["title"], row["urgency"]) == ("action", "Review PR 42", "high")
     # watermark advanced for the DM channel
     assert conn.execute("SELECT count(*) FROM watermarks WHERE channel_ext_id='D1'").fetchone()[0] == 1
 ```
@@ -962,7 +962,7 @@ def test_work_items_lists_open(work_db, capsys):
     conn = work_conn()
     db.upsert_channel(conn, kind="slack", ext_id="D1", name="DM Bob", tier="watch")
     conn.execute("INSERT INTO items (channel_id, kind, status, title, source_ref) "
-                 "VALUES (1,'accion','open','Review PR 42','D1:1')")
+                 "VALUES (1,'action','open','Review PR 42','D1:1')")
     conn.commit()
     assert cli.main(["work", "items"]) == 0
     assert "Review PR 42" in capsys.readouterr().out
@@ -979,9 +979,9 @@ def test_work_channels_filters_by_tier(work_db, capsys):
 
 def test_work_run_dispatches_pipeline(work_db, monkeypatch, capsys):
     monkeypatch.setattr(cli, "_run_work_pipeline",
-                        lambda conn, **k: {"candidates": 3, "items": 1, "new_by_kind": {"accion": 1}})
+                        lambda conn, **k: {"candidates": 3, "items": 1, "new_by_kind": {"action": 1}})
     assert cli.main(["work", "run"]) == 0
-    assert "items_nuevos=1" in capsys.readouterr().out
+    assert "new_items=1" in capsys.readouterr().out
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -1010,7 +1010,7 @@ def _cmd_work_run(args) -> int:
     from alfredo.work.context import work_conn
     conn = work_conn()
     res = _run_work_pipeline(conn)
-    print(f"candidatos={res['candidates']} items_nuevos={res['items']}")
+    print(f"candidates={res['candidates']} new_items={res['items']}")
     return 0
 
 
@@ -1038,18 +1038,18 @@ def _cmd_work_channels(args) -> int:
 In `main()`, after the existing subparsers and before `args = p.parse_args(argv)`:
 
 ```python
-    pw = sub.add_parser("work", help="track de trabajo (Slack/Gmail-Willow/ClickUp)")
+    pw = sub.add_parser("work", help="work track (Slack/Gmail-Willow/ClickUp)")
     wsub = pw.add_subparsers(dest="work_cmd", required=True)
 
-    pwr = wsub.add_parser("run", help="corre el pipeline de trabajo")
+    pwr = wsub.add_parser("run", help="run the work pipeline")
     pwr.add_argument("--no-notify", action="store_true")   # reserved; no-op this phase
     pwr.set_defaults(func=_cmd_work_run)
 
-    pwi = wsub.add_parser("items", help="lista items de trabajo")
+    pwi = wsub.add_parser("items", help="list work items")
     pwi.add_argument("--status", default=None)
     pwi.set_defaults(func=_cmd_work_items)
 
-    pwc = wsub.add_parser("channels", help="lista canales de trabajo")
+    pwc = wsub.add_parser("channels", help="list work channels")
     pwc.add_argument("--tier", dest="tier", default=None)
     pwc.set_defaults(func=_cmd_work_channels)
 ```
@@ -1081,7 +1081,7 @@ python -m alfredo work items          # inspect the distilled action items
 python -m alfredo work channels       # see registered Slack conversations + tiers
 ```
 
-Expect a small number of `accion` items (DMs + @mentions needing a reply). Re-running advances watermarks → only new messages on the next run.
+Expect a small number of `action` items (DMs + @mentions needing a reply). Re-running advances watermarks → only new messages on the next run.
 
 ## Self-review (done)
 

@@ -14,15 +14,15 @@
 - **Tests 100% synthetic.** No real Slack ids, workspace, emails, channel names, or tokens. Use `U_TEST`, `C9`, `D1`, `t`, etc. HTTP is always the injectable fake — tests never touch the network.
 - **Work DB only.** All schema/store changes target the work flow. The personal `alfredo/notifier.py` and `alfredo/reminders_sync.py` are NOT modified.
 - **Reaction vocabulary:** ✅ = `white_check_mark` → `done`; ❌ = `x` → `dismissed`. ✅ wins if both present. Only reactions whose `users` list contains `config.work_slack_user_id()` count.
-- **Scope of what posts:** `status='open'` items of kind `accion`, `seguimiento`, or `dudoso`.
+- **Scope of what posts:** `status='open'` items of kind `action`, `followup`, or `uncertain`.
 - **Message format (exact):**
   ```
   {emoji} [{kind}] {title}
   {detail}                      ← line omitted when detail is empty
-  vía {channel} · {dd/mm HH:MM} ← time omitted when source_ts is naive/absent
+  via {channel} · {dd/mm HH:MM} ← time omitted when source_ts is naive/absent
   🔗 {permalink}                ← line omitted when no link can be built
   ```
-  Emoji by kind: `accion`→📋, `dudoso`→🔎, `seguimiento`→↩️, fallback→📌. Time is `source_ts` rendered in `America/Argentina/Buenos_Aires`.
+  Emoji by kind: `action`→📋, `uncertain`→🔎, `followup`→↩️, fallback→📌. Time is `source_ts` rendered in `America/Argentina/Buenos_Aires`.
 - **Every commit ends with these two trailers** (verbatim):
   ```
   Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
@@ -112,13 +112,13 @@ Append to `alfredo/sources/slack.py`:
 
 ```python
 def resolve_self_dm(*, user_id: str, token, http=_http) -> str:
-    """Channel id de la DM con uno mismo ('mensajes para mí') vía conversations.open."""
+    """Channel id of the self-DM ('messages to myself') via conversations.open."""
     data = slack_call("conversations.open", {"users": user_id}, token=token, http=http)
     return data["channel"]["id"]
 
 
 def post_message(channel: str, text: str, *, token, http=_http) -> str:
-    """Postea un mensaje (chat.postMessage) y devuelve su ts. Sin unfurl para mensajes compactos."""
+    """Posts a message (chat.postMessage) and returns its ts. No unfurl, for compact messages."""
     data = slack_call("chat.postMessage",
                       {"channel": channel, "text": text,
                        "unfurl_links": "false", "unfurl_media": "false"},
@@ -127,14 +127,14 @@ def post_message(channel: str, text: str, *, token, http=_http) -> str:
 
 
 def get_reactions(channel: str, ts: str, *, token, http=_http) -> list[dict]:
-    """Reacciones de un mensaje (reactions.get). [] si no tiene ninguna."""
+    """Reactions of a message (reactions.get). [] if it has none."""
     data = slack_call("reactions.get", {"channel": channel, "timestamp": ts, "full": "true"},
                       token=token, http=http)
     return (data.get("message") or {}).get("reactions") or []
 
 
 def update_message(channel: str, ts: str, text: str, *, token, http=_http) -> None:
-    """Edita un mensaje propio (chat.update) — usado para tachar items cerrados."""
+    """Edits one's own message (chat.update) — used to strike through closed items."""
     slack_call("chat.update", {"channel": channel, "ts": ts, "text": text},
                token=token, http=http)
 ```
@@ -184,7 +184,7 @@ def _channel(conn):
     return db.upsert_channel(conn, kind="slack", ext_id="C9", name="#eng", tier="core")
 
 
-def _item(conn, ch, *, kind="accion", status="open", title="t", ref="C9:1.0",
+def _item(conn, ch, *, kind="action", status="open", title="t", ref="C9:1.0",
           detail=None, source_ts=None):
     cur = conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, detail, source_ref, source_ts) "
@@ -212,12 +212,12 @@ def test_mark_dm_posted_and_awaiting(work_db):
 def test_items_to_post_filters(work_db):
     conn = work_conn()
     ch = _channel(conn)
-    keep = _item(conn, ch, kind="accion", ref="C9:1")
-    _item(conn, ch, kind="dudoso", ref="C9:2")                # included
-    _item(conn, ch, kind="seguimiento", ref="C9:3")           # included
-    _item(conn, ch, kind="aviso", ref="C9:4")                 # excluded (kind)
-    _item(conn, ch, kind="accion", status="done", ref="C9:5") # excluded (closed)
-    posted = _item(conn, ch, kind="accion", ref="C9:6")
+    keep = _item(conn, ch, kind="action", ref="C9:1")
+    _item(conn, ch, kind="uncertain", ref="C9:2")                # included
+    _item(conn, ch, kind="followup", ref="C9:3")           # included
+    _item(conn, ch, kind="notice", ref="C9:4")                 # excluded (kind)
+    _item(conn, ch, kind="action", status="done", ref="C9:5") # excluded (closed)
+    posted = _item(conn, ch, kind="action", ref="C9:6")
     store.mark_dm_posted(conn, posted, channel="D1", ts="9.9") # excluded (already posted)
     ids = [r["id"] for r in store.items_to_post(conn)]
     assert keep in ids and len(ids) == 3
@@ -277,25 +277,25 @@ def set_ext_url(conn, item_id: int, url: str) -> None:
 
 
 def items_to_post(conn):
-    """Items abiertos aún no posteados a la self-DM (accion/seguimiento/dudoso)."""
+    """Open items not yet posted to the self-DM (action/followup/uncertain)."""
     return conn.execute(
         "SELECT i.id, i.kind, i.title, i.detail, i.source_ref, i.source_ts, i.ext_url, "
         "       c.name AS channel "
         "FROM items i JOIN channels c ON c.id = i.channel_id "
         "WHERE i.status='open' AND i.dm_ts IS NULL "
-        "  AND i.kind IN ('accion','seguimiento','dudoso') "
+        "  AND i.kind IN ('action','followup','uncertain') "
         "ORDER BY i.id").fetchall()
 
 
 def items_awaiting_reaction(conn):
-    """Items abiertos ya posteados: candidatos a reconciliar por reacción."""
+    """Open items already posted: candidates to reconcile by reaction."""
     return conn.execute(
         "SELECT id, dm_channel, dm_ts FROM items "
         "WHERE status='open' AND dm_ts IS NOT NULL").fetchall()
 
 
 def items_to_annotate_closed(conn):
-    """Items cerrados por CLI/reacción cuyo mensaje aún no fue tachado."""
+    """Items closed via CLI/reaction whose message has not yet been struck through."""
     return conn.execute(
         "SELECT id, status, title, dm_channel, dm_ts FROM items "
         "WHERE status IN ('done','dismissed','merged') "
@@ -345,7 +345,7 @@ def _ch(conn):
     return db.upsert_channel(conn, kind="slack", ext_id="C9", name="#eng", tier="core")
 
 
-def _item(conn, ch, *, kind="accion", status="open", title="Reply Ana", ref="C9:1.0",
+def _item(conn, ch, *, kind="action", status="open", title="Reply Ana", ref="C9:1.0",
           detail=None, source_ts=None, ext_url=None):
     cur = conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, detail, source_ref, source_ts, ext_url) "
@@ -357,20 +357,20 @@ def _item(conn, ch, *, kind="accion", status="open", title="Reply Ana", ref="C9:
 # --- message format ---
 
 def test_build_text_full():
-    row = {"kind": "accion", "title": "Reply Ana", "detail": "re: budget",
+    row = {"kind": "action", "title": "Reply Ana", "detail": "re: budget",
            "source_ts": "2024-06-20T14:32:00Z", "channel": "#eng"}
     out = notifier._build_text(row, permalink="https://x/p1")
-    assert out.startswith("📋 [accion] Reply Ana")
+    assert out.startswith("📋 [action] Reply Ana")
     assert "re: budget" in out
-    assert "vía #eng · " in out
+    assert "via #eng · " in out
     assert out.endswith("🔗 https://x/p1")
 
 
 def test_build_text_omits_detail_time_link():
-    row = {"kind": "dudoso", "title": "Maybe?", "detail": None,
+    row = {"kind": "uncertain", "title": "Maybe?", "detail": None,
            "source_ts": None, "channel": "#eng"}
     out = notifier._build_text(row, permalink=None)
-    assert out == "🔎 [dudoso] Maybe?\nvía #eng"
+    assert out == "🔎 [uncertain] Maybe?\nvia #eng"
 
 
 def test_local_hhmm_naive_returns_none():
@@ -520,8 +520,8 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.work.notifier
 Create `alfredo/work/notifier.py`:
 
 ```python
-"""Work notifier: postea items abiertos a la self-DM de Slack y reconcilia por reacción.
-✅ (white_check_mark) → done; ❌ (x) → dismissed. Sin servidor: lee reactions.get en cada corrida."""
+"""Work notifier: posts open items to the Slack self-DM and reconciles by reaction.
+✅ (white_check_mark) → done; ❌ (x) → dismissed. Serverless: reads reactions.get on every run."""
 from __future__ import annotations
 
 import os
@@ -535,13 +535,13 @@ from alfredo.sources import slack
 WHITE_CHECK = "white_check_mark"   # ✅ → done
 X_MARK = "x"                       # ❌ → dismissed
 
-_EMOJI = {"accion": "📋", "dudoso": "🔎", "seguimiento": "↩️"}
+_EMOJI = {"action": "📋", "uncertain": "🔎", "followup": "↩️"}
 _CLOSE_MARK = {"done": "✅", "dismissed": "✖️", "merged": "✖️"}
 _BA_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 
 
 def _local_hhmm(source_ts) -> str | None:
-    """RFC3339 con tz → 'dd/mm HH:MM' en hora de Buenos Aires. None si naive/ausente."""
+    """RFC3339 with tz → 'dd/mm HH:MM' in Buenos Aires time. None if naive/absent."""
     if not source_ts:
         return None
     try:
@@ -559,14 +559,14 @@ def _build_text(row, *, permalink) -> str:
     if row["detail"]:
         lines.append(row["detail"])
     hhmm = _local_hhmm(row["source_ts"])
-    lines.append(f"vía {row['channel']} · {hhmm}" if hhmm else f"vía {row['channel']}")
+    lines.append(f"via {row['channel']} · {hhmm}" if hhmm else f"via {row['channel']}")
     if permalink:
         lines.append(f"🔗 {permalink}")
     return "\n".join(lines)
 
 
 def _ensure_permalink(conn, row, *, token, http) -> str | None:
-    """ext_url si existe (seguimiento); si no, lo construye desde source_ref ('chan:ts') y lo cachea."""
+    """ext_url if it exists (followup); otherwise builds it from source_ref ('chan:ts') and caches it."""
     if row["ext_url"]:
         return row["ext_url"]
     ref = row["source_ref"] or ""
@@ -587,7 +587,7 @@ def reconcile_reactions(conn, *, token, http, self_id) -> tuple[int, int]:
         try:
             reactions = slack.get_reactions(row["dm_channel"], row["dm_ts"], token=token, http=http)
         except slack.SlackError as e:
-            print(f"notifier: reactions.get falló item #{row['id']}: {e}", file=sys.stderr)
+            print(f"notifier: reactions.get failed item #{row['id']}: {e}", file=sys.stderr)
             continue
         names = {r.get("name") for r in reactions if self_id in (r.get("users") or [])}
         if WHITE_CHECK in names:
@@ -605,7 +605,7 @@ def annotate_closed(conn, *, token, http) -> int:
             slack.update_message(row["dm_channel"], row["dm_ts"], f"{mark} ~{row['title']}~",
                                  token=token, http=http)
         except slack.SlackError as e:
-            print(f"notifier: chat.update falló item #{row['id']}: {e}", file=sys.stderr)
+            print(f"notifier: chat.update failed item #{row['id']}: {e}", file=sys.stderr)
             continue
         store.mark_dm_closed(conn, row["id"])
         n += 1
@@ -619,7 +619,7 @@ def post_new(conn, dm, *, token, http, self_id) -> int:
         try:
             ts = slack.post_message(dm, _build_text(row, permalink=permalink), token=token, http=http)
         except slack.SlackError as e:
-            print(f"notifier: chat.postMessage falló item #{row['id']}: {e}", file=sys.stderr)
+            print(f"notifier: chat.postMessage failed item #{row['id']}: {e}", file=sys.stderr)
             continue
         store.mark_dm_posted(conn, row["id"], channel=dm, ts=ts)
         n += 1
@@ -635,8 +635,8 @@ def notify_work(conn, *, token=None, http=slack._http) -> dict:
     try:
         dm = slack.resolve_self_dm(user_id=self_id, token=token, http=http)
         posted = post_new(conn, dm, token=token, http=http, self_id=self_id)
-    except slack.SlackError as e:   # no pude resolver/postear → reconcile/annotate ya quedaron firmes
-        print(f"notifier: posting omitido ({e})", file=sys.stderr)
+    except slack.SlackError as e:   # could not resolve/post → reconcile/annotate are already committed
+        print(f"notifier: posting skipped ({e})", file=sys.stderr)
     return {"posted": posted, "done": done, "dismissed": dismissed, "annotated": annotated}
 ```
 
@@ -773,13 +773,13 @@ def run_work_pipeline(conn, *, token=None, http=slack._http, run=None, now=None,
 Replace the `return {...}` block (lines 52-54) with the notifier pass + extended return:
 
 ```python
-    # --- notifier pass: postea items a la self-DM y reconcilia reacciones ---
+    # --- notifier pass: posts items to the self-DM and reconciles reactions ---
     notify_res = {"posted": 0, "done": 0, "dismissed": 0, "annotated": 0}
     if notify:
         try:
             notify_res = work_notifier.notify_work(conn, token=token, http=http)
-        except Exception as e:   # un fallo de red no debe tirar abajo la corrida
-            print(f"notifier pass falló: {e}", file=sys.stderr)
+        except Exception as e:   # a network failure must not bring down the run
+            print(f"notifier pass failed: {e}", file=sys.stderr)
 
     return {"candidates": len(cands), "items": res["inserted"],
             "new_by_kind": res.get("new_by_kind"),

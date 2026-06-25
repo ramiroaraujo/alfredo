@@ -2,33 +2,33 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Rutear eventos (cumples, exámenes, reuniones, feriados) a un Google Calendar dedicado, manteniendo las acciones en Reminders, con identidad de eventos que sobrevive reschedules.
+**Goal:** Route events (birthdays, exams, meetings, holidays) to a dedicated Google Calendar, keeping actions in Reminders, with event identity that survives reschedules.
 
-**Architecture:** Flag `is_event` ortogonal a `kind`. El classifier lo marca; el deduper se extiende para deduplicar eventos (no solo acciones) y producir Updates ante reschedules; un módulo nuevo `calendar_sync` (espejo de `reminders_sync`) crea/mueve/borra eventos en el calendario "Alfredo" vía `gws-personal`, con identidad por marcador `[alfredo:<id>]` + columna `calendar_event_id`.
+**Architecture:** An `is_event` flag orthogonal to `kind`. The classifier marks it; the deduper is extended to deduplicate events (not just actions) and produce Updates on reschedules; a new `calendar_sync` module (mirror of `reminders_sync`) creates/moves/deletes events in the "Alfredo" calendar via `gws-personal`, with identity via the `[alfredo:<id>]` marker + a `calendar_event_id` column.
 
 **Tech Stack:** Python 3.14, sqlite3, pytest, `gws-personal calendar` (Google Calendar API CLI), `wacli`, `claude -p`.
 
 ## Global Constraints
 
-- Toda CLI externa pasa por `alfredo.shell` (`run_cmd`/`run_wacli`); en tests se inyecta `run`. Nunca llamar gws/wacli/claude real en tests.
-- `gws-personal` es el binario de la cuenta personal (`config.GWS_BIN`). Comandos calendar: `events insert|list|patch|delete --json <body> --params <urlparams>`, `calendarList list`, `calendars insert`.
-- Eventos all-day: body `{"start":{"date":"YYYY-MM-DD"},"end":{"date":"<dia+1>"}}` (end exclusivo). Con hora: `{"start":{"dateTime":"YYYY-MM-DDTHH:MM:SS","timeZone":"America/Argentina/Buenos_Aires"},"end":{...}}`.
-- TZ del proyecto: `America/Argentina/Buenos_Aires` (ya usado en `reminders_sync._BA_TZ`).
-- Marcador de identidad: `[alfredo:<item_id>]` en la `description` del evento.
-- Solo se sincronizan eventos con `due_date >= hoy`.
-- El pipeline nunca aborta por fallo de Calendar (guard try/except como reminders).
-- Commits frecuentes, conventional commits en español, con los trailers Co-Authored-By + Claude-Session.
+- Every external CLI goes through `alfredo.shell` (`run_cmd`/`run_wacli`); in tests `run` is injected. Never call the real gws/wacli/claude in tests.
+- `gws-personal` is the personal account binary (`config.GWS_BIN`). Calendar commands: `events insert|list|patch|delete --json <body> --params <urlparams>`, `calendarList list`, `calendars insert`.
+- All-day events: body `{"start":{"date":"YYYY-MM-DD"},"end":{"date":"<day+1>"}}` (exclusive end). With a time: `{"start":{"dateTime":"YYYY-MM-DDTHH:MM:SS","timeZone":"America/Argentina/Buenos_Aires"},"end":{...}}`.
+- Project TZ: `America/Argentina/Buenos_Aires` (already used in `reminders_sync._BA_TZ`).
+- Identity marker: `[alfredo:<item_id>]` in the event `description`.
+- Only events with `due_date >= today` are synced.
+- The pipeline never aborts on a Calendar failure (try/except guard like reminders).
+- Frequent commits, conventional commits in Spanish, with the Co-Authored-By + Claude-Session trailers.
 
 ---
 
-### Task 1: Columnas nuevas en `items`
+### Task 1: New columns in `items`
 
 **Files:**
 - Modify: `alfredo/db.py` (`_ITEM_COLUMNS`)
 - Test: `tests/test_db.py`
 
 **Interfaces:**
-- Produces: columnas `is_event` (INTEGER 0/1), `calendar_event_id` (TEXT), `calendar_synced_at` (TEXT) en `items`, creadas idempotentemente por `db.init_db`.
+- Produces: `is_event` (INTEGER 0/1), `calendar_event_id` (TEXT), `calendar_synced_at` (TEXT) columns in `items`, created idempotently by `db.init_db`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -67,12 +67,12 @@ Expected: PASS.
 
 ```bash
 git add alfredo/db.py tests/test_db.py
-git commit -m "feat(db): columnas is_event/calendar_event_id/calendar_synced_at"
+git commit -m "feat(db): is_event/calendar_event_id/calendar_synced_at columns"
 ```
 
 ---
 
-### Task 2: Classifier marca `is_event`
+### Task 2: Classifier marks `is_event`
 
 **Files:**
 - Modify: `alfredo/classifier.py` (`Verdict`, `_rows_to_verdicts`)
@@ -80,7 +80,7 @@ git commit -m "feat(db): columnas is_event/calendar_event_id/calendar_synced_at"
 - Test: `tests/test_classifier.py`
 
 **Interfaces:**
-- Consumes: filas dict del classifier con clave opcional `is_event` (bool).
+- Consumes: classifier dict rows with an optional `is_event` key (bool).
 - Produces: `Verdict.is_event: bool` (default False).
 
 - [ ] **Step 1: Write the failing test**
@@ -89,8 +89,8 @@ git commit -m "feat(db): columnas is_event/calendar_event_id/calendar_synced_at"
 def test_rows_to_verdicts_maps_is_event():
     from alfredo.classifier import _rows_to_verdicts
     rows = [
-        {"ref": "A", "kind": "aviso", "title": "Examen", "due_date": "2026-06-25", "is_event": True},
-        {"ref": "B", "kind": "accion", "title": "Pagar", "is_event": False},
+        {"ref": "A", "kind": "notice", "title": "Examen", "due_date": "2026-06-25", "is_event": True},
+        {"ref": "B", "kind": "action", "title": "Pagar", "is_event": False},
     ]
     vs = {v.source_ref: v for v in _rows_to_verdicts(rows)}
     assert vs["A"].is_event is True
@@ -104,14 +104,14 @@ Expected: FAIL (`Verdict` has no `is_event`).
 
 - [ ] **Step 3: Implement**
 
-En `alfredo/classifier.py`, agregar campo al dataclass `Verdict`:
+In `alfredo/classifier.py`, add a field to the `Verdict` dataclass:
 
 ```python
     urgency: str = "none"
     is_event: bool = False
 ```
 
-En `_rows_to_verdicts`, dentro del `verdicts.append(Verdict(...))`, agregar:
+In `_rows_to_verdicts`, inside the `verdicts.append(Verdict(...))`, add:
 
 ```python
             urgency=urgency,
@@ -125,14 +125,14 @@ Expected: PASS.
 
 - [ ] **Step 5: Update the prompt**
 
-En `alfredo/classifier_prompt.md`, agregar a la especificación del JSON de salida (junto a los demás campos) una instrucción equivalente a:
+In `alfredo/classifier_prompt.md`, add to the output-JSON spec (alongside the other fields) an instruction equivalent to:
 
 ```
 - "is_event": true si el item es un acontecimiento con fecha (cumpleaños, examen/prueba,
   reunión, taller, acto, feriado, salida). Poné la fecha en "due_date" y la hora en
   "due_time" si la hay, y "location" si se menciona. Un cumple al que hay que asistir es
-  is_event=true Y kind="accion" (dispara evento en calendario + recordatorio de la acción).
-  Un examen es is_event=true, kind="aviso". Un pago/transferencia es is_event=false.
+  is_event=true Y kind="action" (dispara evento en calendario + recordatorio de la acción).
+  Un examen es is_event=true, kind="notice". Un pago/transferencia es is_event=false.
 ```
 
 - [ ] **Step 6: Run full classifier tests**
@@ -144,20 +144,20 @@ Expected: PASS.
 
 ```bash
 git add alfredo/classifier.py alfredo/classifier_prompt.md tests/test_classifier.py
-git commit -m "feat(classifier): marcar is_event (eventos van al calendario)"
+git commit -m "feat(classifier): mark is_event (events go to the calendar)"
 ```
 
 ---
 
-### Task 3: Persistir `is_event` + helpers de calendar id en store
+### Task 3: Persist `is_event` + calendar id helpers in the store
 
 **Files:**
-- Modify: `alfredo/store.py` (`apply_verdicts`, nuevos helpers)
+- Modify: `alfredo/store.py` (`apply_verdicts`, new helpers)
 - Test: `tests/test_store.py`
 
 **Interfaces:**
 - Consumes: `Verdict.is_event`.
-- Produces: items con `is_event` persistido; `store.set_calendar_event_id(conn, item_id, ext_id)`, `store.mark_calendar_synced(conn, item_id)`, `store.clear_calendar_synced(conn, item_id)`.
+- Produces: items with `is_event` persisted; `store.set_calendar_event_id(conn, item_id, ext_id)`, `store.mark_calendar_synced(conn, item_id)`, `store.clear_calendar_synced(conn, item_id)`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -169,7 +169,7 @@ def test_apply_verdicts_persists_is_event(tmp_db):
     from alfredo.classifier import Verdict
     cand = Candidate.from_text(channel_kind="whatsapp", channel_ext_id="g@g.us",
         channel_name="X", source_ref="A", sender="x", ts="2026-06-25T00:00:00Z", text="Examen")
-    v = Verdict(source_ref="A", kind="aviso", status="open", title="Examen",
+    v = Verdict(source_ref="A", kind="notice", status="open", title="Examen",
                 due_date="2026-06-25", is_event=True)
     store.apply_verdicts(conn, [cand], [v])
     row = conn.execute("SELECT is_event FROM items WHERE source_ref='A'").fetchone()
@@ -179,11 +179,11 @@ def test_apply_verdicts_persists_is_event(tmp_db):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `python -m pytest tests/test_store.py::test_apply_verdicts_persists_is_event -v`
-Expected: FAIL (is_event no se inserta; queda en default 0).
+Expected: FAIL (is_event is not inserted; stays at default 0).
 
-- [ ] **Step 3: Implement — `apply_verdicts` inserta `is_event`**
+- [ ] **Step 3: Implement — `apply_verdicts` inserts `is_event`**
 
-En `alfredo/store.py`, en el INSERT de `apply_verdicts`, agregar la columna `is_event` a la lista de columnas y `int(v.is_event)` al final de los valores (junto a `cand.ts`). Ejemplo del cambio en la tupla de valores y columnas:
+In `alfredo/store.py`, in the `apply_verdicts` INSERT, add the `is_event` column to the column list and `int(v.is_event)` at the end of the values (next to `cand.ts`). Example of the change to the values and columns tuple:
 
 ```python
         cur = conn.execute(
@@ -212,7 +212,7 @@ def test_calendar_id_helpers(tmp_db):
     conn = db.connect(); db.init_db(conn)
     db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="X", tier="watch")
     conn.execute("INSERT INTO items (channel_id,kind,status,title,source_ref,is_event) "
-                 "VALUES (1,'aviso','open','E','A',1)")
+                 "VALUES (1,'notice','open','E','A',1)")
     iid = conn.execute("SELECT id FROM items WHERE source_ref='A'").fetchone()["id"]
     store.set_calendar_event_id(conn, iid, "evt123")
     store.mark_calendar_synced(conn, iid)
@@ -226,7 +226,7 @@ def test_calendar_id_helpers(tmp_db):
 - [ ] **Step 6: Run to verify it fails**
 
 Run: `python -m pytest tests/test_store.py::test_calendar_id_helpers -v`
-Expected: FAIL (helpers no existen).
+Expected: FAIL (helpers don't exist).
 
 - [ ] **Step 7: Implement helpers in `alfredo/store.py`**
 
@@ -258,12 +258,12 @@ Expected: PASS.
 
 ```bash
 git add alfredo/store.py tests/test_store.py
-git commit -m "feat(store): persistir is_event + helpers de calendar_event_id"
+git commit -m "feat(store): persist is_event + calendar_event_id helpers"
 ```
 
 ---
 
-### Task 4: Deduper deduplica eventos (reschedules)
+### Task 4: Deduper deduplicates events (reschedules)
 
 **Files:**
 - Modify: `alfredo/deduper.py` (`resolve`)
@@ -271,12 +271,12 @@ git commit -m "feat(store): persistir is_event + helpers de calendar_event_id"
 
 **Interfaces:**
 - Consumes: `Verdict.is_event`.
-- Produces: verdicts con `is_event` entran al matching semántico (no solo `kind=='accion'`); un reschedule del mismo evento produce un `Update`.
+- Produces: verdicts with `is_event` enter the semantic matching (not just `kind=='action'`); a reschedule of the same event produces an `Update`.
 
 - [ ] **Step 1: Read current resolve**
 
 Run: `sed -n '115,135p' alfredo/deduper.py`
-Identificar la línea `new_items = [v for v in verdicts if v.kind != "accion"]` y el bucle que arma los candidatos a dedup (`to_match`/equivalente).
+Identify the `new_items = [v for v in verdicts if v.kind != "action"]` line and the loop that builds the dedup candidates (`to_match`/equivalent).
 
 - [ ] **Step 2: Write the failing test**
 
@@ -284,71 +284,71 @@ Identificar la línea `new_items = [v for v in verdicts if v.kind != "accion"]` 
 def test_resolve_dedups_event_reschedule(tmp_db, monkeypatch):
     conn = db.connect(); db.init_db(conn)
     db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="X", tier="watch")
-    # item-evento existente: cumple Sam 27/6
+    # existing event-item: cumple Sam 27/6
     conn.execute("INSERT INTO items (channel_id,kind,status,title,due_date,source_ref,is_event) "
-                 "VALUES (1,'aviso','open','Cumple de Sam','2026-06-27','OLD',1)")
+                 "VALUES (1,'notice','open','Cumple de Sam','2026-06-27','OLD',1)")
     from alfredo.classifier import Verdict
-    # llega reschedule: mismo evento, nueva fecha
-    v = Verdict(source_ref="NEW", kind="aviso", status="open",
+    # reschedule arrives: same event, new date
+    v = Verdict(source_ref="NEW", kind="notice", status="open",
                 title="Cumple de Sam", due_date="2026-06-26", is_event=True)
-    # stub del matcher LLM para que diga "es el mismo evento" (id del item viejo)
+    # stub the LLM matcher so it says "it's the same event" (id of the old item)
     monkeypatch.setattr(deduper, "_match_llm", lambda *a, **k: [{"new": "NEW", "match_id": 1}])
     res = deduper.resolve(conn, [_cand("NEW")], [v], run=lambda *a, **k: "")
     assert any(u.item_id == 1 and u.due_date == "2026-06-26" for u in res.updates)
     assert all(getattr(n, "source_ref", None) != "NEW" for n in res.new_items)
 ```
 
-(El helper `_cand` y el nombre real del matcher/funciones —`_match_llm`, forma de `Update`— se ajustan a lo que exista en `deduper.py` tras el Step 1; mantené el espíritu: evento reschedule → `Update`, no `new_item`.)
+(The `_cand` helper and the real matcher/function names —`_match_llm`, the shape of `Update`— are adjusted to whatever exists in `deduper.py` after Step 1; keep the spirit: event reschedule → `Update`, not `new_item`.)
 
 - [ ] **Step 3: Run to verify it fails**
 
 Run: `python -m pytest tests/test_deduper.py::test_resolve_dedups_event_reschedule -v`
-Expected: FAIL (hoy los aviso/eventos pasan derecho a new_items; no hay Update).
+Expected: FAIL (today the notice/events pass straight through to new_items; there is no Update).
 
 - [ ] **Step 4: Implement**
 
-En `resolve`, cambiar el filtro para que los eventos también entren al matching. Reemplazar:
+In `resolve`, change the filter so that events also enter the matching. Replace:
 
 ```python
-    new_items: list[Verdict] = [v for v in verdicts if v.kind != "accion"]
+    new_items: list[Verdict] = [v for v in verdicts if v.kind != "action"]
     ...
-    # candidatos a dedup: antes solo kind=='accion'
+    # candidatos a dedup: antes solo kind=='action'
 ```
 
-por una condición que incluya eventos:
+with a condition that includes events:
 
 ```python
     def _dedups(v):
-        return v.kind == "accion" or v.is_event
+        return v.kind == "action" or v.is_event
 
     new_items: list[Verdict] = [v for v in verdicts if not _dedups(v)]
     to_match = [v for v in verdicts if _dedups(v)]
 ```
 
-y usar `to_match` donde antes se filtraban las acciones. El matching contra items existentes debe traer también los items `is_event=1` abiertos del canal (ampliar el SELECT de "items abiertos" para incluir `kind='accion' OR is_event=1`). El prompt/criterio de match debe comparar por **identidad del evento (quién + qué), ignorando la fecha**, y NO mergear dos eventos distintos.
+and use `to_match` where the actions were filtered before. The matching against existing items must also bring in the channel's open `is_event=1` items (broaden the "open items" SELECT to include `kind='action' OR is_event=1`). The match prompt/criterion must compare by **event identity (who + what), ignoring the date**, and must NOT merge two distinct events.
 
 - [ ] **Step 5: Run to verify pass + full deduper tests**
 
 Run: `python -m pytest tests/test_deduper.py -q`
-Expected: PASS (incluidos los tests viejos de dedup de acciones).
+Expected: PASS (including the old action-dedup tests).
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add alfredo/deduper.py tests/test_deduper.py
-git commit -m "feat(deduper): deduplicar eventos para reschedules (no solo acciones)"
+git commit -m "feat(deduper): deduplicate events for reschedules (not just actions)"
 ```
 
 ---
 
-### Task 5: Helpers de formato de fecha de evento
+### Task 5: Event date-formatting helpers
 
 **Files:**
 - Create: `alfredo/calendar_sync.py`
 - Test: `tests/test_calendar_sync.py`
 
 **Interfaces:**
-- Produces: `calendar_sync.event_body(title, due_date, due_time, location, detail, item_id) -> dict` que arma el body del evento (all-day vs timed) con el marcador `[alfredo:<id>]` en la description.
+- Produces: `calendar_sync.event_body(title, due_date, due_time, location, detail, item_id) -> dict` that builds the event body (all-day vs timed) with the `[alfredo:<id>]` marker in the description.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -358,7 +358,7 @@ from alfredo import calendar_sync
 def test_event_body_all_day_when_no_time():
     b = calendar_sync.event_body("Examen", "2026-06-25", None, None, "Naturales", 78)
     assert b["start"] == {"date": "2026-06-25"}
-    assert b["end"] == {"date": "2026-06-26"}      # end exclusivo (día siguiente)
+    assert b["end"] == {"date": "2026-06-26"}      # exclusive end (next day)
     assert "[alfredo:78]" in b["description"]
     assert b["summary"] == "Examen"
 
@@ -366,19 +366,19 @@ def test_event_body_timed_when_time_present():
     b = calendar_sync.event_body("Cumple", "2026-06-26", "13:30", "Altitude", "Sam", 85)
     assert b["start"]["dateTime"] == "2026-06-26T13:30:00"
     assert b["start"]["timeZone"] == "America/Argentina/Buenos_Aires"
-    assert b["end"]["dateTime"] == "2026-06-26T14:30:00"   # +1h por defecto
+    assert b["end"]["dateTime"] == "2026-06-26T14:30:00"   # +1h by default
     assert b["location"] == "Altitude"
 ```
 
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest tests/test_calendar_sync.py -k event_body -v`
-Expected: FAIL (módulo/función no existe).
+Expected: FAIL (module/function doesn't exist).
 
 - [ ] **Step 3: Implement `alfredo/calendar_sync.py`**
 
 ```python
-"""Sincronización con Google Calendar (eventos), espejo de reminders_sync."""
+"""Sync with Google Calendar (events), a mirror of reminders_sync."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -417,19 +417,19 @@ Expected: PASS.
 
 ```bash
 git add alfredo/calendar_sync.py tests/test_calendar_sync.py
-git commit -m "feat(calendar): event_body (all-day vs con hora) con marcador"
+git commit -m "feat(calendar): event_body (all-day vs timed) with marker"
 ```
 
 ---
 
-### Task 6: `ensure_calendar` — calendario dedicado "Alfredo"
+### Task 6: `ensure_calendar` — dedicated "Alfredo" calendar
 
 **Files:**
 - Modify: `alfredo/calendar_sync.py`
 - Test: `tests/test_calendar_sync.py`
 
 **Interfaces:**
-- Produces: `calendar_sync.ensure_calendar(*, run) -> str` (devuelve el calendarId; lo crea si no existe).
+- Produces: `calendar_sync.ensure_calendar(*, run) -> str` (returns the calendarId; creates it if it doesn't exist).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -440,7 +440,7 @@ def test_ensure_calendar_returns_existing():
     def run(args, **kw):
         if "calendarList" in args and "list" in args:
             return json.dumps({"items": [{"id": "cal_alfredo", "summary": "Alfredo"}]})
-        raise AssertionError("no debe crear si ya existe")
+        raise AssertionError("must not create if it already exists")
     assert calendar_sync.ensure_calendar(run=run) == "cal_alfredo"
 
 def test_ensure_calendar_creates_when_missing():
@@ -490,12 +490,12 @@ Expected: PASS.
 
 ```bash
 git add alfredo/calendar_sync.py tests/test_calendar_sync.py
-git commit -m "feat(calendar): ensure_calendar (calendario dedicado Alfredo)"
+git commit -m "feat(calendar): ensure_calendar (dedicated Alfredo calendar)"
 ```
 
 ---
 
-### Task 7: `sync` — push / update / delete de eventos
+### Task 7: `sync` — push / update / delete events
 
 **Files:**
 - Modify: `alfredo/calendar_sync.py`
@@ -503,16 +503,16 @@ git commit -m "feat(calendar): ensure_calendar (calendario dedicado Alfredo)"
 
 **Interfaces:**
 - Consumes: `ensure_calendar`, `event_body`, `store.set_calendar_event_id`, `store.mark_calendar_synced`.
-- Produces: `calendar_sync.sync(conn, *, run, now=None) -> dict` con `{"created","updated","deleted"}`.
+- Produces: `calendar_sync.sync(conn, *, run, now=None) -> dict` with `{"created","updated","deleted"}`.
 
-- [ ] **Step 1: Write the failing test (push crea evento all-day y guarda id)**
+- [ ] **Step 1: Write the failing test (push creates an all-day event and stores the id)**
 
 ```python
 def test_sync_pushes_future_event(tmp_db):
     conn = db.connect(); db.init_db(conn)
     db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="5to A", tier="watch")
     conn.execute("INSERT INTO items (channel_id,kind,status,title,due_date,source_ref,is_event) "
-                 "VALUES (1,'aviso','open','Prueba Naturales','2026-06-26','A',1)")
+                 "VALUES (1,'notice','open','Prueba Naturales','2026-06-26','A',1)")
     sent = {}
     def run(args, **kw):
         if "calendarList" in args: return json.dumps({"items":[{"id":"cal","summary":"Alfredo"}]})
@@ -532,7 +532,7 @@ def test_sync_pushes_future_event(tmp_db):
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest tests/test_calendar_sync.py::test_sync_pushes_future_event -v`
-Expected: FAIL (`sync` no existe).
+Expected: FAIL (`sync` doesn't exist).
 
 - [ ] **Step 3: Implement `sync` (push)**
 
@@ -550,7 +550,7 @@ def sync(conn, *, run: Runner = run_cmd, now=None) -> dict:
     cal = ensure_calendar(run=run)
     created = updated = deleted = 0
 
-    # Borrar eventos de items cancelados/mergeados.
+    # Delete events for cancelled/merged items.
     for row in conn.execute(
         "SELECT id, calendar_event_id FROM items "
         "WHERE calendar_event_id IS NOT NULL AND status IN ('dismissed','merged')"
@@ -561,7 +561,7 @@ def sync(conn, *, run: Runner = run_cmd, now=None) -> dict:
         store.set_calendar_event_id(conn, row["id"], None)
         deleted += 1
 
-    # Push/update: eventos open, futuros, sin sincronizar.
+    # Push/update: open, future, unsynced events.
     for row in conn.execute(
         "SELECT id, title, detail, due_date, due_time, location, calendar_event_id "
         "FROM items WHERE is_event=1 AND status='open' AND due_date >= ? "
@@ -590,7 +590,7 @@ def sync(conn, *, run: Runner = run_cmd, now=None) -> dict:
 Run: `python -m pytest tests/test_calendar_sync.py::test_sync_pushes_future_event -v`
 Expected: PASS.
 
-- [ ] **Step 5: Write failing test (update patchea el mismo evento)**
+- [ ] **Step 5: Write failing test (update patches the same event)**
 
 ```python
 def test_sync_patches_existing_event_on_reschedule(tmp_db):
@@ -598,7 +598,7 @@ def test_sync_patches_existing_event_on_reschedule(tmp_db):
     db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="X", tier="watch")
     conn.execute("INSERT INTO items (channel_id,kind,status,title,due_date,source_ref,is_event,"
                  "calendar_event_id,calendar_synced_at) "
-                 "VALUES (1,'aviso','open','Cumple Sam','2026-06-26','A',1,'evtX',NULL)")
+                 "VALUES (1,'notice','open','Cumple Sam','2026-06-26','A',1,'evtX',NULL)")
     seen = {}
     def run(args, **kw):
         if "calendarList" in args: return json.dumps({"items":[{"id":"cal","summary":"Alfredo"}]})
@@ -610,19 +610,19 @@ def test_sync_patches_existing_event_on_reschedule(tmp_db):
     assert res["updated"] == 1 and seen["params"]["eventId"] == "evtX"
 ```
 
-- [ ] **Step 6: Run to verify pass (ya cubierto por la implementación)**
+- [ ] **Step 6: Run to verify pass (already covered by the implementation)**
 
 Run: `python -m pytest tests/test_calendar_sync.py -q`
 Expected: PASS.
 
-- [ ] **Step 7: Write failing test (delete en cancelación)**
+- [ ] **Step 7: Write failing test (delete on cancellation)**
 
 ```python
 def test_sync_deletes_event_for_dismissed_item(tmp_db):
     conn = db.connect(); db.init_db(conn)
     db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="X", tier="watch")
     conn.execute("INSERT INTO items (channel_id,kind,status,title,due_date,source_ref,is_event,"
-                 "calendar_event_id) VALUES (1,'aviso','dismissed','Cancelado','2026-06-30','A',1,'evtZ')")
+                 "calendar_event_id) VALUES (1,'notice','dismissed','Cancelado','2026-06-30','A',1,'evtZ')")
     deleted = {}
     def run(args, **kw):
         if "calendarList" in args: return json.dumps({"items":[{"id":"cal","summary":"Alfredo"}]})
@@ -643,12 +643,12 @@ Expected: PASS.
 
 ```bash
 git add alfredo/calendar_sync.py tests/test_calendar_sync.py
-git commit -m "feat(calendar): sync push/update/delete de eventos con identidad"
+git commit -m "feat(calendar): sync push/update/delete events with identity"
 ```
 
 ---
 
-### Task 8: Cablear en el pipeline + re-sync ante reschedule
+### Task 8: Wire into the pipeline + re-sync on reschedule
 
 **Files:**
 - Modify: `alfredo/cli.py` (`run_pipeline`)
@@ -656,7 +656,7 @@ git commit -m "feat(calendar): sync push/update/delete de eventos con identidad"
 
 **Interfaces:**
 - Consumes: `calendar_sync.sync`, `store.clear_calendar_synced`.
-- Produces: el pipeline crea/actualiza eventos; un `Update` del deduper sobre un item-evento limpia `calendar_synced_at` para que se re-sincronice.
+- Produces: the pipeline creates/updates events; an `Update` from the deduper on an event-item clears `calendar_synced_at` so it gets re-synced.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -672,7 +672,7 @@ def test_run_pipeline_syncs_calendar_for_event(tmp_db, monkeypatch):
     monkeypatch.setattr(cli.collector, "collect_new", lambda conn, **kw: [cand])
     monkeypatch.setattr(cli.media, "enrich", lambda cands, **kw: cands)
     monkeypatch.setattr(cli.classifier, "classify", lambda cands, **kw: [
-        Verdict(source_ref="A", kind="aviso", status="open", title="Examen",
+        Verdict(source_ref="A", kind="notice", status="open", title="Examen",
                 due_date="2026-06-26", is_event=True)])
     monkeypatch.setattr(cli.reminders_sync, "sync", lambda conn, **kw: {"pushed":0,"done":0,"dismissed":0})
     captured = {}
@@ -689,36 +689,36 @@ def test_run_pipeline_syncs_calendar_for_event(tmp_db, monkeypatch):
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest tests/test_cli.py::test_run_pipeline_syncs_calendar_for_event -v`
-Expected: FAIL (`cli.calendar_sync` no existe / no se llama).
+Expected: FAIL (`cli.calendar_sync` doesn't exist / isn't called).
 
-- [ ] **Step 3: Implement — importar y cablear en `alfredo/cli.py`**
+- [ ] **Step 3: Implement — import and wire into `alfredo/cli.py`**
 
-Agregar el import:
+Add the import:
 
 ```python
 from alfredo import backfill, calendar_sync, classifier, collector, db, deduper, discovery, notifier, reminders_sync, store
 ```
 
-En `run_pipeline`, tras aplicar los updates del deduper y antes de `advance_watermarks`, limpiar `calendar_synced_at` de los items-evento actualizados:
+In `run_pipeline`, after applying the deduper's updates and before `advance_watermarks`, clear `calendar_synced_at` on the updated event-items:
 
 ```python
     for u in result.updates:
         store.update_item_fields(conn, u.item_id, title=u.title, detail=u.detail,
                                  due_date=u.due_date, due_time=u.due_time, urgency=u.urgency)
-        store.clear_calendar_synced(conn, u.item_id)   # reschedule → re-sync del evento
+        store.clear_calendar_synced(conn, u.item_id)   # reschedule → re-sync the event
 ```
 
-Y tras `reminders_sync.sync(...)`, agregar el sync de calendario con guard:
+And after `reminders_sync.sync(...)`, add the calendar sync with a guard:
 
 ```python
     cal_res = {"created": 0, "updated": 0, "deleted": 0}
     try:
         cal_res = calendar_sync.sync(conn, run=run, now=now)
-    except Exception as e:   # no abortar el pipeline si Calendar/permiso falla
-        print(f"calendar_sync falló: {e}", file=sys.stderr)
+    except Exception as e:   # don't abort the pipeline if Calendar/permission fails
+        print(f"calendar_sync failed: {e}", file=sys.stderr)
 ```
 
-Incluir `cal_res` en el dict de retorno: `"calendar": cal_res`.
+Include `cal_res` in the return dict: `"calendar": cal_res`.
 
 - [ ] **Step 4: Run to verify pass**
 
@@ -728,24 +728,24 @@ Expected: PASS.
 - [ ] **Step 5: Run full suite**
 
 Run: `python -m pytest -q`
-Expected: PASS (toda la suite).
+Expected: PASS (the whole suite).
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add alfredo/cli.py tests/test_cli.py
-git commit -m "feat(cli): cablear calendar_sync + re-sync de eventos ante reschedule"
+git commit -m "feat(cli): wire calendar_sync + re-sync events on reschedule"
 ```
 
 ---
 
-### Task 9: Verificación en vivo (gws all-day vs timed) + smoke
+### Task 9: Live verification (gws all-day vs timed) + smoke
 
-**Files:** ninguno (verificación manual, no se commitea código).
+**Files:** none (manual verification, no code is committed).
 
-**Interfaces:** confirma que los bodies de `event_body` son aceptados por la API real.
+**Interfaces:** confirms the `event_body` bodies are accepted by the real API.
 
-- [ ] **Step 1: Crear un evento all-day de prueba (real)**
+- [ ] **Step 1: Create a test all-day event (real)**
 
 Run:
 ```bash
@@ -753,9 +753,9 @@ gws-personal calendar events insert \
   --json '{"summary":"Alfredo TEST all-day","start":{"date":"2026-12-01"},"end":{"date":"2026-12-02"},"description":"[alfredo:0] test"}' \
   --params '{"calendarId":"primary"}' --format json
 ```
-Expected: JSON con un `id`. Si la API rechaza el formato, ajustar `event_body` y sus tests.
+Expected: JSON with an `id`. If the API rejects the format, adjust `event_body` and its tests.
 
-- [ ] **Step 2: Crear un evento con hora de prueba (real)**
+- [ ] **Step 2: Create a test timed event (real)**
 
 Run:
 ```bash
@@ -763,39 +763,39 @@ gws-personal calendar events insert \
   --json '{"summary":"Alfredo TEST timed","start":{"dateTime":"2026-12-01T13:30:00","timeZone":"America/Argentina/Buenos_Aires"},"end":{"dateTime":"2026-12-01T14:30:00","timeZone":"America/Argentina/Buenos_Aires"},"description":"[alfredo:0] test"}' \
   --params '{"calendarId":"primary"}' --format json
 ```
-Expected: JSON con un `id`.
+Expected: JSON with an `id`.
 
-- [ ] **Step 3: Borrar los dos eventos de prueba**
+- [ ] **Step 3: Delete the two test events**
 
-Run: `gws-personal calendar events delete --params '{"calendarId":"primary","eventId":"<id>"}'` para cada uno.
+Run: `gws-personal calendar events delete --params '{"calendarId":"primary","eventId":"<id>"}'` for each one.
 
-- [ ] **Step 4: Smoke real del pipeline**
+- [ ] **Step 4: Real pipeline smoke**
 
-Run: `python -m alfredo run` y verificar en el calendario "Alfredo" que aparece el examen de Mia (item 78, 25/6 — si ya pasó, usar un evento futuro existente como Alex 26/6 / Sam 26/6). Confirmar que no se duplican al re-correr.
+Run: `python -m alfredo run` and check in the "Alfredo" calendar that Mia's exam appears (item 78, 25/6 — if it already passed, use an existing future event like Alex 26/6 / Sam 26/6). Confirm they aren't duplicated on a re-run.
 
-- [ ] **Step 5: Backfill de eventos existentes (one-time)**
+- [ ] **Step 5: Backfill of existing events (one-time)**
 
-Los items-evento ya existentes tienen `calendar_synced_at` NULL → el primer `alfredo run` tras el deploy los empuja al calendario automáticamente. Verificar el conteo en el output (`calendar={created:...}`) y que Sam (85/86) y Alex (141) aparezcan una sola vez.
+The already-existing event-items have `calendar_synced_at` NULL → the first `alfredo run` after the deploy pushes them to the calendar automatically. Check the count in the output (`calendar={created:...}`) and that Sam (85/86) and Alex (141) appear only once.
 
 ---
 
 ## Self-Review
 
 **Spec coverage:**
-- Clasificación is_event → Task 2 ✓
-- Modelo de datos (is_event/calendar_event_id/calendar_synced_at) → Task 1, 3 ✓
-- Ruteo evento→Calendar / acción→Reminders / ambos → Task 7 (calendar) + reminders_sync existente; el "ambos" sale solo porque is_event y kind son ortogonales (item con is_event=1 y kind=accion dispara los dos syncs) ✓
-- calendar_sync espejo de reminders_sync (calendario dedicado, marcador) → Task 6, 7 ✓
-- Identidad / reschedules → Task 4 (dedup eventos) + Task 8 (clear_calendar_synced) + Task 7 (patch) ✓
-- Cancelación → Task 7 (delete para dismissed/merged) ✓
-- all-day vs timed → Task 5 + Task 9 (verificación real) ✓
-- Evento pasado no se sincroniza → Task 7 (`due_date >= today`) ✓
-- Pipeline no aborta por fallo de Calendar → Task 8 (try/except) ✓
+- is_event classification → Task 2 ✓
+- Data model (is_event/calendar_event_id/calendar_synced_at) → Task 1, 3 ✓
+- Routing event→Calendar / action→Reminders / both → Task 7 (calendar) + existing reminders_sync; the "both" falls out naturally because is_event and kind are orthogonal (an item with is_event=1 and kind=action triggers both syncs) ✓
+- calendar_sync mirror of reminders_sync (dedicated calendar, marker) → Task 6, 7 ✓
+- Identity / reschedules → Task 4 (dedup events) + Task 8 (clear_calendar_synced) + Task 7 (patch) ✓
+- Cancellation → Task 7 (delete for dismissed/merged) ✓
+- all-day vs timed → Task 5 + Task 9 (real verification) ✓
+- A past event is not synced → Task 7 (`due_date >= today`) ✓
+- Pipeline does not abort on a Calendar failure → Task 8 (try/except) ✓
 
-**Placeholders:** Task 4 deja explícito que los nombres internos del deduper (`_match_llm`, forma de `Update`, helper `_cand`) se ajustan a lo que exista tras leer `deduper.py` (Step 1) — es la única parte que depende de código no mostrado acá, por eso el Step 1 es "leer y ubicar". El resto tiene código completo.
+**Placeholders:** Task 4 makes it explicit that the deduper's internal names (`_match_llm`, the shape of `Update`, the `_cand` helper) are adjusted to whatever exists after reading `deduper.py` (Step 1) — it's the only part that depends on code not shown here, which is why Step 1 is "read and locate". The rest has complete code.
 
-**Type consistency:** `event_body(title, due_date, due_time, location, detail, item_id)`, `ensure_calendar(*, run)->str`, `sync(conn,*,run,now)->dict`, `store.set_calendar_event_id/mark_calendar_synced/clear_calendar_synced(conn,item_id[,ext_id])`, `Verdict.is_event` — usados consistentemente entre tasks.
+**Type consistency:** `event_body(title, due_date, due_time, location, detail, item_id)`, `ensure_calendar(*, run)->str`, `sync(conn,*,run,now)->dict`, `store.set_calendar_event_id/mark_calendar_synced/clear_calendar_synced(conn,item_id[,ext_id])`, `Verdict.is_event` — used consistently across tasks.
 
-## Notas
-- Reconcile inverso (evento borrado a mano en Calendar → item dismissed) queda **fuera** de este plan (futuro), igual que estaba planteado como opcional en el spec.
-- El prompt del classifier (Task 2) es el punto más sensible a calidad; ajustar con ejemplos reales si marca mal is_event.
+## Notes
+- Inverse reconcile (an event deleted by hand in Calendar → item dismissed) is **out** of this plan (future), just as it was framed as optional in the spec.
+- The classifier prompt (Task 2) is the point most sensitive to quality; tune it with real examples if it marks is_event wrong.

@@ -2,57 +2,57 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Construir el pipeline batch `collector → classifier → store → notifier` que, 2x/día tras el `wacli sync`, destila WhatsApp + Gmail personal en una task list de pendientes en SQLite y manda 1 nota a WhatsApp.
+**Goal:** Build the batch pipeline `collector → classifier → store → notifier` that, 2x/day after `wacli sync`, distills WhatsApp + personal Gmail into a task list of pending items in SQLite and sends 1 note to WhatsApp.
 
-**Architecture:** Paquete Python (`alfredo/`) corrible con `python -m alfredo`. Cada borde externo (wacli, gws-personal, claude) se invoca por subprocess detrás de un `runner` inyectable, así los tests corren con fixtures sin tocar red ni CLIs. SQLite (stdlib `sqlite3`) es el source of truth: canales, items, watermarks, decisions. El classifier es una corrida headless de `claude -p` (Sonnet 4.6) que devuelve un array JSON de veredictos. El collector lee solo lo nuevo desde watermarks; el store hace upsert idempotente y dedup; el notifier manda 1 sola nota a la "nota personal" del usuario.
+**Architecture:** Python package (`alfredo/`) runnable with `python -m alfredo`. Each external boundary (wacli, gws-personal, claude) is invoked by subprocess behind an injectable `runner`, so tests run with fixtures without touching the network or the CLIs. SQLite (stdlib `sqlite3`) is the source of truth: channels, items, watermarks, decisions. The classifier is a headless run of `claude -p` (Sonnet 4.6) that returns a JSON array of verdicts. The collector reads only what's new from watermarks; the store does idempotent upsert and dedup; the notifier sends a single note to the user's "personal note".
 
-**Tech Stack:** Python 3.14 (solo stdlib en runtime: `sqlite3`, `subprocess`, `json`, `datetime`, `argparse`, `dataclasses`), `pytest` (dev), CLIs externas `wacli`, `gws-personal`, `claude`.
+**Tech Stack:** Python 3.14 (stdlib only at runtime: `sqlite3`, `subprocess`, `json`, `datetime`, `argparse`, `dataclasses`), `pytest` (dev), external CLIs `wacli`, `gws-personal`, `claude`.
 
 ## Global Constraints
 
-- Todo el código vive en `/Users/ramiroaraujo/Development/alfredo`. No escribir fuera de ahí.
-- Idioma del proyecto: español (Argentina). Mezcla ES/EN OK en código/comentarios.
-- Runtime sin dependencias de terceros: solo stdlib de Python. `pytest` es dev-only.
-- **El classifier DEBE invocar `claude` con `ANTHROPIC_API_KEY` removido del env** — si no, el headless cae en la cuenta API sin crédito ("Credit balance is too low"). Verificado en sesión.
-- Modelo del classifier: `claude-sonnet-4-6` (constante `CLASSIFIER_MODEL`).
-- gws SIEMPRE vía wrapper `gws-personal` (nunca `gws` directo). Su stdout trae una línea de log en stderr (`Using keyring backend: keyring`) → capturar solo stdout.
-- **Privacidad (estándar del proyecto, HANDOFF.md:7 / README "No publicar"):** ningún dato familiar privado (JID propio, mapa familiar, JIDs de grupos, nombres de hijos) va en código trackeado por git. Todo eso vive en un archivo local **fuera del repo**: `~/.alfredo/alfredo.local.toml` (override con env `ALFREDO_LOCAL_CONFIG`), parseado con `tomllib` (stdlib). `config.py` lo carga con `load_local()` y expone `own_jid()`, `family_map()`, `seed_channel_defs()`. Si el archivo no existe, devuelven vacío (no falla al importar — clave para tests).
-- JID propio (target de notificación, "message yourself"): `5490000000000@s.whatsapp.net` — vive en `alfredo.local.toml`, NO en el repo.
-- LaunchAgent existente `com.ramiroaraujo.wacli-sync` corre `wacli sync --once --idle-exit 20s --max-reconnect 3m` a las 13:00 y 21:00, `RunAtLoad=false`, log en `~/.wacli/sync-cron.log`.
-- Regla de oro del classifier: **ante la duda, no adivina** → `dudoso` con `agent_question`, nunca confirma ni descarta.
-- El "hecho" de un pendiente es una acción puntual del usuario (no auto-cerrar).
-- Estado de Alfredo (DB) vive en `~/.alfredo/alfredo.db` (override con env `ALFREDO_HOME`). Nunca commitear la DB.
+- All the code lives in `/Users/ramiroaraujo/Development/alfredo`. Do not write outside of there.
+- Project language: Spanish (Argentina). Mixing ES/EN in code/comments is OK.
+- Runtime with no third-party dependencies: only Python stdlib. `pytest` is dev-only.
+- **The classifier MUST invoke `claude` with `ANTHROPIC_API_KEY` removed from the env** — otherwise the headless run falls back to the API account with no credit ("Credit balance is too low"). Verified in session.
+- Classifier model: `claude-sonnet-4-6` (constant `CLASSIFIER_MODEL`).
+- gws ALWAYS via the `gws-personal` wrapper (never `gws` directly). Its stdout carries a log line on stderr (`Using keyring backend: keyring`) → capture stdout only.
+- **Privacy (project standard, HANDOFF.md:7 / README "Do not publish"):** no private family data (own JID, family map, group JIDs, children's names) goes into code tracked by git. All of that lives in a local file **outside the repo**: `~/.alfredo/alfredo.local.toml` (override with env `ALFREDO_LOCAL_CONFIG`), parsed with `tomllib` (stdlib). `config.py` loads it with `load_local()` and exposes `own_jid()`, `family_map()`, `seed_channel_defs()`. If the file doesn't exist, they return empty (does not fail on import — key for tests).
+- Own JID (notification target, "message yourself"): `5490000000000@s.whatsapp.net` — lives in `alfredo.local.toml`, NOT in the repo.
+- Existing LaunchAgent `com.ramiroaraujo.wacli-sync` runs `wacli sync --once --idle-exit 20s --max-reconnect 3m` at 13:00 and 21:00, `RunAtLoad=false`, log in `~/.wacli/sync-cron.log`.
+- Golden rule of the classifier: **when in doubt, don't guess** → `uncertain` with `agent_question`, never confirms nor discards.
+- The "done" of a pending item is a deliberate user action (no auto-closing).
+- Alfredo's state (DB) lives in `~/.alfredo/alfredo.db` (override with env `ALFREDO_HOME`). Never commit the DB.
 
 ## File Structure
 
 ```
 alfredo/
-  pyproject.toml                 # metadata + pytest config; sin deps de runtime
-  .gitignore                     # .venv, __pycache__, *.db, data local
+  pyproject.toml                 # metadata + pytest config; no runtime deps
+  .gitignore                     # .venv, __pycache__, *.db, local data
   alfredo/
     __init__.py
     __main__.py                  # python -m alfredo → cli.main()
-    config.py                    # paths, constantes (OWN_JID, modelo, SEED_DAYS, family map)
-    seeds.py                     # seed de canales core/candidate (WhatsApp JIDs + dominios email)
-    shell.py                     # run_cmd(): subprocess wrapper + ShellError; strip de ANTHROPIC_API_KEY
-    db.py                        # conexión sqlite, init_db(), upserts, queries
+    config.py                    # paths, constants (OWN_JID, model, SEED_DAYS, family map)
+    seeds.py                     # seed of core/candidate channels (WhatsApp JIDs + email domains)
+    shell.py                     # run_cmd(): subprocess wrapper + ShellError; strip of ANTHROPIC_API_KEY
+    db.py                        # sqlite connection, init_db(), upserts, queries
     schema.sql                   # DDL (channels, items, watermarks, decisions)
     sources/
       __init__.py
-      base.py                    # dataclass Candidate; tipo Runner
+      base.py                    # dataclass Candidate; Runner type
       whatsapp.py                # collect_whatsapp(): wacli messages/chats → Candidate
       gmail.py                   # collect_gmail(): gws-personal gmail → Candidate
-    discovery.py                 # descubre canales nuevos → upsert tier='candidate'
-    collector.py                 # orquesta sources desde watermarks → list[Candidate]
-    classifier_prompt.md         # rúbrica + family map (el "cerebro")
-    classifier.py                # build_prompt(), classify() vía claude -p, parse veredictos
+    discovery.py                 # discovers new channels → upsert tier='candidate'
+    collector.py                 # orchestrates sources from watermarks → list[Candidate]
+    classifier_prompt.md         # rubric + family map (the "brain")
+    classifier.py                # build_prompt(), classify() via claude -p, parse verdicts
     store.py                     # apply_verdicts(): items upsert + dedup + watermark advance + decisions
-    notifier.py                  # build_digest(), notify() → 1 nota wacli
+    notifier.py                  # build_digest(), notify() → 1 wacli note
     cli.py                       # argparse: run | seed | channels | items | item
   scripts/
     alfredo-cron.sh              # wacli sync --once … && python -m alfredo run
   tests/
-    conftest.py                  # fixtures: db temporal, runner fake
+    conftest.py                  # fixtures: temporary db, fake runner
     fixtures/
       wacli_messages.json
       wacli_chats.json
@@ -70,11 +70,11 @@ alfredo/
     test_cli.py
 ```
 
-Cada archivo tiene una responsabilidad: `shell` aísla subprocess; `sources/*` parsean una sola CLI a `Candidate`; `collector` decide *qué* leer según watermarks/tiers; `classifier` es texto→veredictos; `store` es la única escritura de items; `notifier` la única salida a WhatsApp; `cli` cablea todo.
+Each file has a single responsibility: `shell` isolates subprocess; `sources/*` parse a single CLI into `Candidate`; `collector` decides *what* to read based on watermarks/tiers; `classifier` is text→verdicts; `store` is the only writer of items; `notifier` the only output to WhatsApp; `cli` wires everything together.
 
 ---
 
-### Task 1: Scaffold del paquete, config y shell runner
+### Task 1: Scaffold the package, config and shell runner
 
 **Files:**
 - Create: `pyproject.toml`
@@ -87,20 +87,20 @@ Cada archivo tiene una responsabilidad: `shell` aísla subprocess; `sources/*` p
 - Test: `tests/test_config.py`
 
 **Interfaces:**
-- Consumes: nada (primera tarea).
+- Consumes: nothing (first task).
 - Produces:
   - `alfredo.config`: `ALFREDO_HOME: Path`, `DB_PATH: Path`, `CLASSIFIER_MODEL: str = "claude-sonnet-4-6"`, `SEED_DAYS: int = 30`, `WACLI_BIN="wacli"`, `GWS_BIN="gws-personal"`, `CLAUDE_BIN="claude"`.
-  - **Datos privados vía archivo local** (NO literales en el repo): `config.load_local() -> dict` (lee `~/.alfredo/alfredo.local.toml` con `tomllib`, `{}` si falta), y los accessors `config.own_jid() -> str`, `config.family_map() -> str`, `config.seed_channel_defs() -> list[dict]`. Resuelven el path leyendo `ALFREDO_HOME`/`ALFREDO_LOCAL_CONFIG` **en cada llamada** (para que el monkeypatch de tests funcione).
-  - `alfredo.shell.ShellError(Exception)` con `.args_list`, `.returncode`, `.stderr`.
-  - `alfredo.shell.run_cmd(args: list[str], *, strip_anthropic_key: bool = False, input_text: str | None = None, timeout: int = 300) -> str` — devuelve stdout; levanta `ShellError` si returncode != 0.
+  - **Private data via local file** (NOT literals in the repo): `config.load_local() -> dict` (reads `~/.alfredo/alfredo.local.toml` with `tomllib`, `{}` if missing), and the accessors `config.own_jid() -> str`, `config.family_map() -> str`, `config.seed_channel_defs() -> list[dict]`. They resolve the path by reading `ALFREDO_HOME`/`ALFREDO_LOCAL_CONFIG` **on each call** (so the test monkeypatch works).
+  - `alfredo.shell.ShellError(Exception)` with `.args_list`, `.returncode`, `.stderr`.
+  - `alfredo.shell.run_cmd(args: list[str], *, strip_anthropic_key: bool = False, input_text: str | None = None, timeout: int = 300) -> str` — returns stdout; raises `ShellError` if returncode != 0.
 
-- [ ] **Step 1: Crear `pyproject.toml`**
+- [ ] **Step 1: Create `pyproject.toml`**
 
 ```toml
 [project]
 name = "alfredo"
 version = "0.1.0"
-description = "Mayordomo familiar: destila WhatsApp + Gmail en una task list"
+description = "Family butler: distills WhatsApp + Gmail into a task list"
 requires-python = ">=3.12"
 
 [build-system]
@@ -115,7 +115,7 @@ testpaths = ["tests"]
 addopts = "-q"
 ```
 
-- [ ] **Step 2: Crear `.gitignore`**
+- [ ] **Step 2: Create `.gitignore`**
 
 ```gitignore
 .venv/
@@ -133,21 +133,21 @@ data/
 .serena/
 ```
 
-- [ ] **Step 3: Crear `alfredo/__init__.py`**
+- [ ] **Step 3: Create `alfredo/__init__.py`**
 
 ```python
-"""Alfredo — mayordomo familiar (Fase 1 MVP)."""
+"""Alfredo — family butler (Phase 1 MVP)."""
 
 __version__ = "0.1.0"
 ```
 
-- [ ] **Step 4: Crear `alfredo/config.py`**
+- [ ] **Step 4: Create `alfredo/config.py`**
 
-Sin PII en el repo: el JID propio, el mapa familiar y los seeds de canales viven en `~/.alfredo/alfredo.local.toml` (fuera del repo), cargado con `tomllib`. Los accessors resuelven el path en cada llamada para que el monkeypatch de `ALFREDO_HOME` en tests funcione.
+No PII in the repo: the own JID, the family map and the channel seeds live in `~/.alfredo/alfredo.local.toml` (outside the repo), loaded with `tomllib`. The accessors resolve the path on each call so the `ALFREDO_HOME` monkeypatch in tests works.
 
 ```python
-"""Constantes y paths de Alfredo. Los datos familiares privados NO viven acá:
-están en ~/.alfredo/alfredo.local.toml (fuera del repo), cargado con load_local()."""
+"""Alfredo's constants and paths. The private family data does NOT live here:
+it's in ~/.alfredo/alfredo.local.toml (outside the repo), loaded with load_local()."""
 from __future__ import annotations
 
 import os
@@ -157,7 +157,7 @@ from pathlib import Path
 ALFREDO_HOME = Path(os.environ.get("ALFREDO_HOME", Path.home() / ".alfredo"))
 DB_PATH = ALFREDO_HOME / "alfredo.db"
 
-# Binarios externos (overridables por env, útil en tests/CI).
+# External binaries (overridable by env, useful in tests/CI).
 WACLI_BIN = os.environ.get("ALFREDO_WACLI_BIN", "wacli")
 GWS_BIN = os.environ.get("ALFREDO_GWS_BIN", "gws-personal")
 CLAUDE_BIN = os.environ.get("ALFREDO_CLAUDE_BIN", "claude")
@@ -165,7 +165,7 @@ CLAUDE_BIN = os.environ.get("ALFREDO_CLAUDE_BIN", "claude")
 # Classifier.
 CLASSIFIER_MODEL = "claude-sonnet-4-6"
 
-# Seed inicial: barrer el último mes.
+# Initial seed: sweep the last month.
 SEED_DAYS = 30
 
 
@@ -175,7 +175,7 @@ def _local_config_path() -> Path:
 
 
 def load_local() -> dict:
-    """Carga el config local (PII). Devuelve {} si no existe."""
+    """Loads the local config (PII). Returns {} if it doesn't exist."""
     path = _local_config_path()
     if not path.exists():
         return {}
@@ -183,21 +183,21 @@ def load_local() -> dict:
 
 
 def own_jid() -> str:
-    """JID propio para la nota personal ('message yourself')."""
+    """Own JID for the personal note ('message yourself')."""
     return load_local().get("own_jid", "")
 
 
 def family_map() -> str:
-    """Mapa familiar inyectado al classifier (a quién aplica cada cosa)."""
+    """Family map injected into the classifier (who each thing applies to)."""
     return load_local().get("family_map", "")
 
 
 def seed_channel_defs() -> list[dict]:
-    """Definiciones de canales seed (kind/ext_id/name/tier) del config local."""
+    """Seed channel definitions (kind/ext_id/name/tier) from the local config."""
     return load_local().get("channels", [])
 ```
 
-- [ ] **Step 5: Escribir el test que falla — `tests/test_shell.py`**
+- [ ] **Step 5: Write the failing test — `tests/test_shell.py`**
 
 ```python
 import pytest
@@ -206,8 +206,8 @@ from alfredo import shell
 
 
 def test_run_cmd_returns_stdout():
-    out = shell.run_cmd(["printf", "hola"])
-    assert out == "hola"
+    out = shell.run_cmd(["printf", "hi"])
+    assert out == "hi"
 
 
 def test_run_cmd_raises_on_failure():
@@ -226,15 +226,15 @@ def test_run_cmd_strips_anthropic_key(monkeypatch):
     assert out.strip() == "key=[unset]"
 ```
 
-- [ ] **Step 6: Correr el test y verificar que falla**
+- [ ] **Step 6: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_shell.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.shell'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.shell'`
 
-- [ ] **Step 7: Implementar `alfredo/shell.py`**
+- [ ] **Step 7: Implement `alfredo/shell.py`**
 
 ```python
-"""Wrapper de subprocess: única puerta a las CLIs externas."""
+"""Subprocess wrapper: the single gateway to the external CLIs."""
 from __future__ import annotations
 
 import os
@@ -246,7 +246,7 @@ class ShellError(Exception):
         self.args_list = args_list
         self.returncode = returncode
         self.stderr = stderr
-        super().__init__(f"{args_list[0]} salió con {returncode}: {stderr.strip()[:300]}")
+        super().__init__(f"{args_list[0]} exited with {returncode}: {stderr.strip()[:300]}")
 
 
 def run_cmd(
@@ -256,7 +256,7 @@ def run_cmd(
     input_text: str | None = None,
     timeout: int = 300,
 ) -> str:
-    """Corre `args`, devuelve stdout. Levanta ShellError si returncode != 0."""
+    """Runs `args`, returns stdout. Raises ShellError if returncode != 0."""
     env = os.environ.copy()
     if strip_anthropic_key:
         env.pop("ANTHROPIC_API_KEY", None)
@@ -273,7 +273,7 @@ def run_cmd(
     return proc.stdout
 ```
 
-- [ ] **Step 8: Crear `tests/conftest.py` (fixtures compartidas)**
+- [ ] **Step 8: Create `tests/conftest.py` (shared fixtures)**
 
 ```python
 from pathlib import Path
@@ -282,9 +282,9 @@ import pytest
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
-# Config local de prueba: datos 100% SINTÉTICOS (sin PII real — ni teléfonos,
-# ni nombres de hijos, ni JIDs reales). Los JIDs sintéticos se reusan en los
-# demás fixtures (wacli_chats.json, wacli_messages.json) para que matcheen.
+# Test local config: 100% SYNTHETIC data (no real PII — no phone numbers,
+# no children's names, no real JIDs). The synthetic JIDs are reused in the
+# other fixtures (wacli_chats.json, wacli_messages.json) so they match.
 LOCAL_CONFIG_TOML = '''\
 own_jid = "5490000000000@s.whatsapp.net"
 family_map = "- Hijo Uno -> Grado A.\\n- Hija Dos -> Grado B."
@@ -317,7 +317,7 @@ tier = "core"
 
 @pytest.fixture
 def tmp_db(tmp_path, monkeypatch):
-    """DB sqlite temporal; redirige config.ALFREDO_HOME y config.DB_PATH."""
+    """Temporary sqlite DB; redirects config.ALFREDO_HOME and config.DB_PATH."""
     from alfredo import config
 
     db_path = tmp_path / "alfredo.db"
@@ -328,7 +328,7 @@ def tmp_db(tmp_path, monkeypatch):
 
 @pytest.fixture
 def local_config(tmp_db, tmp_path):
-    """Escribe alfredo.local.toml en ALFREDO_HOME (=tmp_path) para PII en tests."""
+    """Writes alfredo.local.toml in ALFREDO_HOME (=tmp_path) for PII in tests."""
     (tmp_path / "alfredo.local.toml").write_text(LOCAL_CONFIG_TOML)
     return tmp_path / "alfredo.local.toml"
 
@@ -337,14 +337,14 @@ def load_fixture(name: str) -> str:
     return (FIXTURES / name).read_text()
 ```
 
-- [ ] **Step 9: Crear `tests/test_config.py` (carga del config local)**
+- [ ] **Step 9: Create `tests/test_config.py` (loading the local config)**
 
 ```python
 from alfredo import config
 
 
 def test_accessors_empty_when_no_local_file(tmp_db):
-    # tmp_db apunta ALFREDO_HOME a un tmp sin alfredo.local.toml.
+    # tmp_db points ALFREDO_HOME at a tmp without alfredo.local.toml.
     assert config.own_jid() == ""
     assert config.family_map() == ""
     assert config.seed_channel_defs() == []
@@ -365,7 +365,7 @@ def test_local_config_env_override(tmp_path, monkeypatch):
     assert config.own_jid() == "x@s.whatsapp.net"
 ```
 
-- [ ] **Step 10: Correr los tests y verificar que pasan**
+- [ ] **Step 10: Run the tests and verify they pass**
 
 Run: `.venv/bin/python -m pytest tests/test_shell.py tests/test_config.py -v`
 Expected: PASS (6 passed)
@@ -374,12 +374,12 @@ Expected: PASS (6 passed)
 
 ```bash
 git add pyproject.toml .gitignore alfredo/__init__.py alfredo/config.py alfredo/shell.py tests/conftest.py tests/test_shell.py tests/test_config.py
-git commit -m "feat: scaffold paquete alfredo + config (PII en local toml) + shell runner"
+git commit -m "feat: scaffold alfredo package + config (PII in local toml) + shell runner"
 ```
 
 ---
 
-### Task 2: Schema SQLite y capa db
+### Task 2: SQLite schema and db layer
 
 **Files:**
 - Create: `alfredo/schema.sql`
@@ -390,20 +390,20 @@ git commit -m "feat: scaffold paquete alfredo + config (PII en local toml) + she
 - Consumes: `alfredo.config.DB_PATH`.
 - Produces:
   - `alfredo.db.connect() -> sqlite3.Connection` (row_factory = Row; foreign_keys ON).
-  - `alfredo.db.init_db(conn) -> None` (idempotente, corre `schema.sql`).
-  - `alfredo.db.upsert_channel(conn, *, kind, ext_id, name, tier) -> int` (devuelve channel_id; no pisa tier existente).
+  - `alfredo.db.init_db(conn) -> None` (idempotent, runs `schema.sql`).
+  - `alfredo.db.upsert_channel(conn, *, kind, ext_id, name, tier) -> int` (returns channel_id; does not overwrite an existing tier).
   - `alfredo.db.get_channel_by_ext(conn, ext_id) -> sqlite3.Row | None`.
   - `alfredo.db.channels_by_tier(conn, tiers: list[str]) -> list[sqlite3.Row]`.
   - `alfredo.db.get_watermark(conn, channel_ext_id) -> sqlite3.Row | None`.
   - `alfredo.db.set_watermark(conn, channel_ext_id, last_ts, last_msg_id) -> None`.
 
-- [ ] **Step 1: Crear `alfredo/schema.sql`**
+- [ ] **Step 1: Create `alfredo/schema.sql`**
 
 ```sql
 CREATE TABLE IF NOT EXISTS channels (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   kind        TEXT NOT NULL,            -- 'whatsapp' | 'email'
-  ext_id      TEXT NOT NULL UNIQUE,     -- jid de WhatsApp o dominio/email de Gmail
+  ext_id      TEXT NOT NULL UNIQUE,     -- WhatsApp jid or Gmail domain/email
   name        TEXT,
   tier        TEXT NOT NULL DEFAULT 'candidate', -- 'core'|'watch'|'candidate'|'ignored'
   notes       TEXT,
@@ -414,7 +414,7 @@ CREATE TABLE IF NOT EXISTS channels (
 CREATE TABLE IF NOT EXISTS items (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   channel_id     INTEGER NOT NULL REFERENCES channels(id),
-  kind           TEXT NOT NULL,         -- 'accion' | 'aviso'
+  kind           TEXT NOT NULL,         -- 'action' | 'notice'
   status         TEXT NOT NULL,         -- 'pending_review'|'open'|'done'|'dismissed'
   title          TEXT NOT NULL,
   detail         TEXT,
@@ -425,7 +425,7 @@ CREATE TABLE IF NOT EXISTS items (
   who            TEXT,
   confidence     REAL,
   agent_question TEXT,
-  source_ref     TEXT NOT NULL,         -- MsgID de wacli o id de Gmail
+  source_ref     TEXT NOT NULL,         -- wacli MsgID or Gmail id
   source_excerpt TEXT,
   created_at     TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at     TEXT NOT NULL DEFAULT (datetime('now')),
@@ -434,8 +434,8 @@ CREATE TABLE IF NOT EXISTS items (
 );
 
 CREATE TABLE IF NOT EXISTS watermarks (
-  channel_ext_id TEXT PRIMARY KEY,      -- jid o dominio/email
-  last_ts        TEXT,                  -- RFC3339 (WhatsApp) o 'YYYY-MM-DD' (Gmail)
+  channel_ext_id TEXT PRIMARY KEY,      -- jid or domain/email
+  last_ts        TEXT,                  -- RFC3339 (WhatsApp) or 'YYYY-MM-DD' (Gmail)
   last_msg_id    TEXT,
   updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -454,7 +454,7 @@ CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);
 CREATE INDEX IF NOT EXISTS idx_items_due ON items(due_date);
 ```
 
-- [ ] **Step 2: Escribir el test que falla — `tests/test_db.py`**
+- [ ] **Step 2: Write the failing test — `tests/test_db.py`**
 
 ```python
 from alfredo import db
@@ -472,7 +472,7 @@ def test_init_db_creates_tables(tmp_db):
 def test_init_db_is_idempotent(tmp_db):
     conn = db.connect()
     db.init_db(conn)
-    db.init_db(conn)  # no debe explotar
+    db.init_db(conn)  # must not blow up
     assert conn.execute("SELECT count(*) FROM channels").fetchone()[0] == 0
 
 
@@ -483,8 +483,8 @@ def test_upsert_channel_inserts_then_returns_same_id(tmp_db):
     again = db.upsert_channel(conn, kind="whatsapp", ext_id="x@g.us", name="X2", tier="watch")
     assert cid == again
     row = db.get_channel_by_ext(conn, "x@g.us")
-    assert row["tier"] == "core"  # no pisa tier existente
-    assert row["name"] == "X2"    # sí actualiza nombre
+    assert row["tier"] == "core"  # does not overwrite an existing tier
+    assert row["name"] == "X2"    # does update the name
 
 
 def test_watermark_roundtrip(tmp_db):
@@ -507,15 +507,15 @@ def test_channels_by_tier(tmp_db):
     assert [r["ext_id"] for r in rows] == ["a@g.us"]
 ```
 
-- [ ] **Step 3: Correr el test y verificar que falla**
+- [ ] **Step 3: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_db.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.db'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.db'`
 
-- [ ] **Step 4: Implementar `alfredo/db.py`**
+- [ ] **Step 4: Implement `alfredo/db.py`**
 
 ```python
-"""Capa de acceso a SQLite (source of truth)."""
+"""SQLite access layer (source of truth)."""
 from __future__ import annotations
 
 import sqlite3
@@ -548,7 +548,7 @@ def upsert_channel(conn, *, kind: str, ext_id: str, name: str, tier: str) -> int
         )
         conn.commit()
         return int(cur.lastrowid)
-    # Actualiza nombre/updated_at pero NO pisa el tier ya decidido.
+    # Updates name/updated_at but does NOT overwrite the already-decided tier.
     conn.execute(
         "UPDATE channels SET name=?, updated_at=datetime('now') WHERE id=?",
         (name, existing["id"]),
@@ -588,7 +588,7 @@ def set_watermark(conn, channel_ext_id: str, last_ts: str, last_msg_id: str) -> 
     conn.commit()
 ```
 
-- [ ] **Step 5: Correr los tests y verificar que pasan**
+- [ ] **Step 5: Run the tests and verify they pass**
 
 Run: `python -m pytest tests/test_db.py -v`
 Expected: PASS (5 passed)
@@ -597,12 +597,12 @@ Expected: PASS (5 passed)
 
 ```bash
 git add alfredo/schema.sql alfredo/db.py tests/test_db.py
-git commit -m "feat: schema SQLite + capa db (channels, items, watermarks, decisions)"
+git commit -m "feat: SQLite schema + db layer (channels, items, watermarks, decisions)"
 ```
 
 ---
 
-### Task 3: Modelo Candidate y tipo Runner
+### Task 3: Candidate model and Runner type
 
 **Files:**
 - Create: `alfredo/sources/__init__.py`
@@ -610,18 +610,18 @@ git commit -m "feat: schema SQLite + capa db (channels, items, watermarks, decis
 - Test: `tests/test_candidate.py`
 
 **Interfaces:**
-- Consumes: nada.
+- Consumes: nothing.
 - Produces:
-  - `alfredo.sources.base.Candidate` (dataclass) con campos: `channel_kind: str`, `channel_ext_id: str`, `channel_name: str`, `source_ref: str`, `sender: str`, `ts: str`, `text: str`, `excerpt: str`.
-  - `alfredo.sources.base.Candidate.from_text(...)` helper que recorta `excerpt` a 280 chars.
-  - `alfredo.sources.base.Runner` = `Callable[[list[str]], str]` (alias de tipo). Default = `alfredo.shell.run_cmd`.
+  - `alfredo.sources.base.Candidate` (dataclass) with fields: `channel_kind: str`, `channel_ext_id: str`, `channel_name: str`, `source_ref: str`, `sender: str`, `ts: str`, `text: str`, `excerpt: str`.
+  - `alfredo.sources.base.Candidate.from_text(...)` helper that trims `excerpt` to 280 chars.
+  - `alfredo.sources.base.Runner` = `Callable[[list[str]], str]` (type alias). Default = `alfredo.shell.run_cmd`.
 
-- [ ] **Step 1: Crear `alfredo/sources/__init__.py`** (vacío)
+- [ ] **Step 1: Create `alfredo/sources/__init__.py`** (empty)
 
 ```python
 ```
 
-- [ ] **Step 2: Escribir el test que falla — `tests/test_candidate.py`**
+- [ ] **Step 2: Write the failing test — `tests/test_candidate.py`**
 
 ```python
 from alfredo.sources.base import Candidate
@@ -650,20 +650,20 @@ def test_candidate_short_text_excerpt_equals_text():
         source_ref="g1",
         sender="sec@colegio.example",
         ts="2026-06-01",
-        text="corto",
+        text="short",
     )
-    assert c.excerpt == "corto"
+    assert c.excerpt == "short"
 ```
 
-- [ ] **Step 3: Correr el test y verificar que falla**
+- [ ] **Step 3: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_candidate.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.sources.base'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.sources.base'`
 
-- [ ] **Step 4: Implementar `alfredo/sources/base.py`**
+- [ ] **Step 4: Implement `alfredo/sources/base.py`**
 
 ```python
-"""Tipos compartidos por los collectors."""
+"""Types shared by the collectors."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -677,11 +677,11 @@ EXCERPT_LEN = 280
 @dataclass
 class Candidate:
     channel_kind: str       # 'whatsapp' | 'email'
-    channel_ext_id: str     # jid o dominio/email
+    channel_ext_id: str     # jid or domain/email
     channel_name: str
-    source_ref: str         # MsgID o id de Gmail
+    source_ref: str         # MsgID or Gmail id
     sender: str
-    ts: str                 # RFC3339 (WhatsApp) o 'YYYY-MM-DD' (Gmail)
+    ts: str                 # RFC3339 (WhatsApp) or 'YYYY-MM-DD' (Gmail)
     text: str
     excerpt: str
 
@@ -700,7 +700,7 @@ class Candidate:
         )
 ```
 
-- [ ] **Step 5: Correr los tests y verificar que pasan**
+- [ ] **Step 5: Run the tests and verify they pass**
 
 Run: `python -m pytest tests/test_candidate.py -v`
 Expected: PASS (2 passed)
@@ -709,12 +709,12 @@ Expected: PASS (2 passed)
 
 ```bash
 git add alfredo/sources/__init__.py alfredo/sources/base.py tests/test_candidate.py
-git commit -m "feat: modelo Candidate + tipo Runner inyectable"
+git commit -m "feat: Candidate model + injectable Runner type"
 ```
 
 ---
 
-### Task 4: Collector de WhatsApp (wacli)
+### Task 4: WhatsApp collector (wacli)
 
 **Files:**
 - Create: `alfredo/sources/whatsapp.py`
@@ -725,11 +725,11 @@ git commit -m "feat: modelo Candidate + tipo Runner inyectable"
 - Consumes: `Candidate`, `Runner`, `config.WACLI_BIN`, `alfredo.shell.run_cmd`.
 - Produces:
   - `alfredo.sources.whatsapp.collect_whatsapp(ext_id, name, *, after: str | None, run: Runner = run_cmd, limit: int = 200) -> list[Candidate]`
-    - Construye `["wacli","messages","list","--chat",ext_id,"--json","--asc","--limit",str(limit)]` y agrega `["--after", after]` si `after` no es None.
-    - Filtra `FromMe == True`, `Revoked == True` y mensajes con `Text`/`DisplayText` vacío.
-    - Usa `MsgID` como `source_ref`, `Timestamp` como `ts`, `SenderName` como `sender`, `DisplayText or Text` como texto.
+    - Builds `["wacli","messages","list","--chat",ext_id,"--json","--asc","--limit",str(limit)]` and adds `["--after", after]` if `after` is not None.
+    - Filters out `FromMe == True`, `Revoked == True` and messages with empty `Text`/`DisplayText`.
+    - Uses `MsgID` as `source_ref`, `Timestamp` as `ts`, `SenderName` as `sender`, `DisplayText or Text` as text.
 
-- [ ] **Step 1: Crear fixture `tests/fixtures/wacli_messages.json`**
+- [ ] **Step 1: Create fixture `tests/fixtures/wacli_messages.json`**
 
 ```json
 {
@@ -777,7 +777,7 @@ git commit -m "feat: modelo Candidate + tipo Runner inyectable"
 }
 ```
 
-- [ ] **Step 2: Escribir el test que falla — `tests/test_whatsapp_source.py`**
+- [ ] **Step 2: Write the failing test — `tests/test_whatsapp_source.py`**
 
 ```python
 import json
@@ -799,7 +799,7 @@ def test_collect_whatsapp_parses_and_filters():
         "120363000000000001@g.us", "Grupo Core Uno",
         after="2026-06-18T00:00:00Z", run=make_runner(captured),
     )
-    # Filtra FromMe y texto vacío → queda solo MSG_A.
+    # Filters out FromMe and empty text → only MSG_A remains.
     assert [c.source_ref for c in cands] == ["MSG_A"]
     c = cands[0]
     assert c.channel_kind == "whatsapp"
@@ -826,7 +826,7 @@ def test_collect_whatsapp_no_after_omits_flag():
 
 
 def test_collect_whatsapp_handles_null_messages():
-    # wacli devuelve messages null para un canal sin mensajes en la ventana.
+    # wacli returns messages null for a channel with no messages in the window.
     def run(args):
         return '{"success": true, "data": {"messages": null}}'
     assert whatsapp.collect_whatsapp("x@g.us", "X", after=None, run=run) == []
@@ -838,15 +838,15 @@ def test_collect_whatsapp_handles_null_data():
     assert whatsapp.collect_whatsapp("x@g.us", "X", after=None, run=run) == []
 ```
 
-- [ ] **Step 3: Correr el test y verificar que falla**
+- [ ] **Step 3: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_whatsapp_source.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.sources.whatsapp'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.sources.whatsapp'`
 
-- [ ] **Step 4: Implementar `alfredo/sources/whatsapp.py`**
+- [ ] **Step 4: Implement `alfredo/sources/whatsapp.py`**
 
 ```python
-"""Collector de WhatsApp vía wacli."""
+"""WhatsApp collector via wacli."""
 from __future__ import annotations
 
 import json
@@ -871,7 +871,7 @@ def collect_whatsapp(
     if after:
         args += ["--after", after]
     payload = json.loads(run(args))
-    # wacli puede devolver data o messages como null (canal sin mensajes en la ventana).
+    # wacli may return data or messages as null (channel with no messages in the window).
     data = payload.get("data") or {}
     messages = data.get("messages") or []
     out: list[Candidate] = []
@@ -893,7 +893,7 @@ def collect_whatsapp(
     return out
 ```
 
-- [ ] **Step 5: Correr los tests y verificar que pasan**
+- [ ] **Step 5: Run the tests and verify they pass**
 
 Run: `python -m pytest tests/test_whatsapp_source.py -v`
 Expected: PASS (3 passed)
@@ -902,12 +902,12 @@ Expected: PASS (3 passed)
 
 ```bash
 git add alfredo/sources/whatsapp.py tests/fixtures/wacli_messages.json tests/test_whatsapp_source.py
-git commit -m "feat: collector WhatsApp (wacli) → Candidate"
+git commit -m "feat: WhatsApp collector (wacli) → Candidate"
 ```
 
 ---
 
-### Task 5: Collector de Gmail (gws-personal)
+### Task 5: Gmail collector (gws-personal)
 
 **Files:**
 - Create: `alfredo/sources/gmail.py`
@@ -919,11 +919,11 @@ git commit -m "feat: collector WhatsApp (wacli) → Candidate"
 - Consumes: `Candidate`, `Runner`, `config.GWS_BIN`, `alfredo.shell.run_cmd`.
 - Produces:
   - `alfredo.sources.gmail.collect_gmail(*, after_date: str | None, run: Runner = run_cmd, max_results: int = 50) -> list[Candidate]`
-    - Lista IDs: `["gws-personal","gmail","users","messages","list","--params", <json>]` con `q` = `"in:inbox"` + `f"after:{after_date}"` si hay (formato `YYYY/MM/DD`).
-    - Por cada id, lee: `["gws-personal","gmail","+read","--id",id,"--headers","--format","json"]`.
-    - `channel_ext_id` = dominio del `from.email` (lo de después de `@`); `sender` = email completo; `source_ref` = `message_id` o el id; `ts` = `date`; `text` = `f"{subject}\n\n{body_text}"`.
+    - Lists IDs: `["gws-personal","gmail","users","messages","list","--params", <json>]` with `q` = `"in:inbox"` + `f"after:{after_date}"` if present (format `YYYY/MM/DD`).
+    - For each id, reads: `["gws-personal","gmail","+read","--id",id,"--headers","--format","json"]`.
+    - `channel_ext_id` = domain of `from.email` (what comes after `@`); `sender` = full email; `source_ref` = `message_id` or the id; `ts` = `date`; `text` = `f"{subject}\n\n{body_text}"`.
 
-- [ ] **Step 1: Crear fixture `tests/fixtures/gmail_list.json`**
+- [ ] **Step 1: Create fixture `tests/fixtures/gmail_list.json`**
 
 ```json
 {
@@ -936,7 +936,7 @@ git commit -m "feat: collector WhatsApp (wacli) → Candidate"
 }
 ```
 
-- [ ] **Step 2: Crear fixture `tests/fixtures/gmail_read.json`**
+- [ ] **Step 2: Create fixture `tests/fixtures/gmail_read.json`**
 
 ```json
 {
@@ -951,7 +951,7 @@ git commit -m "feat: collector WhatsApp (wacli) → Candidate"
 }
 ```
 
-- [ ] **Step 3: Escribir el test que falla — `tests/test_gmail_source.py`**
+- [ ] **Step 3: Write the failing test — `tests/test_gmail_source.py`**
 
 ```python
 from tests.conftest import load_fixture
@@ -973,12 +973,12 @@ def test_collect_gmail_parses_messages():
     assert len(cands) == 2
     c = cands[0]
     assert c.channel_kind == "email"
-    assert c.channel_ext_id == "colegio.example"   # dominio del remitente
+    assert c.channel_ext_id == "colegio.example"   # sender's domain
     assert c.sender == "secretaria@colegio.example"
     assert c.source_ref == "<abc@colegio.example>"
     assert c.ts == "2026-06-19"  # RFC2822 'Fri, 19 Jun 2026 ...' → YYYY-MM-DD
     assert "encuentro" in c.text.lower()
-    assert "Próximo encuentro" in c.text  # subject incluido
+    assert "Próximo encuentro" in c.text  # subject included
 
 
 def test_collect_gmail_builds_after_query():
@@ -991,21 +991,21 @@ def test_collect_gmail_builds_after_query():
 
 
 def test_collect_gmail_handles_null_messages():
-    # gws puede devolver messages null cuando el inbox no tiene resultados.
+    # gws may return messages null when the inbox has no results.
     def run(args):
         return '{"messages": null}'
     assert gmail.collect_gmail(after_date=None, run=run) == []
 ```
 
-- [ ] **Step 4: Correr el test y verificar que falla**
+- [ ] **Step 4: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_gmail_source.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.sources.gmail'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.sources.gmail'`
 
-- [ ] **Step 5: Implementar `alfredo/sources/gmail.py`**
+- [ ] **Step 5: Implement `alfredo/sources/gmail.py`**
 
 ```python
-"""Collector de Gmail personal vía gws-personal."""
+"""Personal Gmail collector via gws-personal."""
 from __future__ import annotations
 
 import json
@@ -1021,9 +1021,9 @@ def _domain(email: str) -> str:
 
 
 def _to_date(raw: str) -> str:
-    """Normaliza la fecha RFC2822 de Gmail ('Fri, 19 Jun 2026 ...') a 'YYYY-MM-DD'.
-    El watermark de email es de granularidad de día (Gmail `after:` es por día),
-    así que guardamos ts como fecha — coherente con lo que espera el collector."""
+    """Normalizes Gmail's RFC2822 date ('Fri, 19 Jun 2026 ...') to 'YYYY-MM-DD'.
+    The email watermark has day-level granularity (Gmail `after:` is per-day),
+    so we store ts as a date — consistent with what the collector expects."""
     if not raw:
         return ""
     try:
@@ -1046,14 +1046,14 @@ def collect_gmail(
     listing = json.loads(run(list_args))
 
     out: list[Candidate] = []
-    for ref in (listing.get("messages") or []):  # gws puede devolver messages null
+    for ref in (listing.get("messages") or []):  # gws may return messages null
         read_args = [
             config.GWS_BIN, "gmail", "+read",
             "--id", ref["id"], "--headers", "--format", "json",
         ]
         msg = json.loads(run(read_args))
         sender = (msg.get("from") or {}).get("email") or "?"
-        subject = msg.get("subject") or "(sin asunto)"
+        subject = msg.get("subject") or "(no subject)"
         body = msg.get("body_text") or ""
         out.append(Candidate.from_text(
             channel_kind="email",
@@ -1067,7 +1067,7 @@ def collect_gmail(
     return out
 ```
 
-- [ ] **Step 6: Correr los tests y verificar que pasan**
+- [ ] **Step 6: Run the tests and verify they pass**
 
 Run: `python -m pytest tests/test_gmail_source.py -v`
 Expected: PASS (2 passed)
@@ -1076,12 +1076,12 @@ Expected: PASS (2 passed)
 
 ```bash
 git add alfredo/sources/gmail.py tests/fixtures/gmail_list.json tests/fixtures/gmail_read.json tests/test_gmail_source.py
-git commit -m "feat: collector Gmail (gws-personal) → Candidate"
+git commit -m "feat: Gmail collector (gws-personal) → Candidate"
 ```
 
 ---
 
-### Task 6: Seeds de canales y descubrimiento
+### Task 6: Channel seeds and discovery
 
 **Files:**
 - Create: `alfredo/seeds.py`
@@ -1092,21 +1092,21 @@ git commit -m "feat: collector Gmail (gws-personal) → Candidate"
 **Interfaces:**
 - Consumes: `db.upsert_channel`, `db.get_channel_by_ext`, `config.WACLI_BIN`, `Runner`.
 - Produces:
-  - `alfredo.seeds.seed_channels(conn) -> int` — upsert de los canales definidos en `config.seed_channel_defs()` (que vienen de `~/.alfredo/alfredo.local.toml`, NO de literales en el repo); devuelve cuántos insertó nuevos.
-  - `alfredo.discovery.discover_whatsapp_channels(conn, *, run: Runner = run_cmd, limit: int = 200) -> list[str]` — lista grupos (`wacli chats list --json`, kind=="group"), upsert como `candidate` los desconocidos; devuelve ext_ids nuevos.
+  - `alfredo.seeds.seed_channels(conn) -> int` — upsert of the channels defined in `config.seed_channel_defs()` (which come from `~/.alfredo/alfredo.local.toml`, NOT from literals in the repo); returns how many new ones it inserted.
+  - `alfredo.discovery.discover_whatsapp_channels(conn, *, run: Runner = run_cmd, limit: int = 200) -> list[str]` — lists groups (`wacli chats list --json`, kind=="group"), upserts unknown ones as `candidate`; returns the new ext_ids.
 
-- [ ] **Step 1: Crear `alfredo/seeds.py`** (lee los canales del config local, sin PII en el repo)
+- [ ] **Step 1: Create `alfredo/seeds.py`** (reads the channels from the local config, no PII in the repo)
 
 ```python
-"""Seed inicial de canales. Las definiciones (con JIDs privados) viven en
-~/.alfredo/alfredo.local.toml → config.seed_channel_defs(), NO en este archivo."""
+"""Initial channel seed. The definitions (with private JIDs) live in
+~/.alfredo/alfredo.local.toml → config.seed_channel_defs(), NOT in this file."""
 from __future__ import annotations
 
 from alfredo import config, db
 
 
 def seed_channels(conn) -> int:
-    """Upsert de los canales definidos en el config local. Devuelve nuevos insertados."""
+    """Upsert of the channels defined in the local config. Returns new ones inserted."""
     nuevos = 0
     for ch in config.seed_channel_defs():
         before = db.get_channel_by_ext(conn, ch["ext_id"])
@@ -1117,9 +1117,9 @@ def seed_channels(conn) -> int:
     return nuevos
 ```
 
-El contenido real de los canales (el recon del handoff §9: JIDs de 7mo B, Séptimo A y B, Jardín Osos, Exploradores, etc.) se escribe a mano en `~/.alfredo/alfredo.local.toml` en el arranque (ver sección "Primer arranque"), nunca en el repo.
+The actual channel content (the recon from handoff §9: JIDs for 7mo B, Séptimo A y B, Jardín Osos, Exploradores, etc.) is written by hand into `~/.alfredo/alfredo.local.toml` at startup (see the "First startup" section), never in the repo.
 
-- [ ] **Step 2: Crear fixture `tests/fixtures/wacli_chats.json`**
+- [ ] **Step 2: Create fixture `tests/fixtures/wacli_chats.json`**
 
 ```json
 {
@@ -1132,7 +1132,7 @@ El contenido real de los canales (el recon del handoff §9: JIDs de 7mo B, Sépt
 }
 ```
 
-- [ ] **Step 3: Escribir el test que falla — `tests/test_discovery.py`**
+- [ ] **Step 3: Write the failing test — `tests/test_discovery.py`**
 
 ```python
 from tests.conftest import load_fixture
@@ -1152,17 +1152,17 @@ def test_seed_channels_inserts_from_local_config(local_config):
 def test_discover_marks_unknown_groups_as_candidate(local_config):
     conn = db.connect()
     db.init_db(conn)
-    seed_channels(conn)  # Grupo Core Uno ya es core (del config local de prueba)
+    seed_channels(conn)  # Grupo Core Uno is already core (from the test local config)
 
     def run(args):
         return load_fixture("wacli_chats.json")
 
     nuevos = discovery.discover_whatsapp_channels(conn, run=run)
-    # Solo el grupo desconocido; ignora el user y el ya-conocido.
+    # Only the unknown group; ignores the user and the already-known one.
     assert nuevos == ["120363000000000099@g.us"]
     row = db.get_channel_by_ext(conn, "120363000000000099@g.us")
     assert row["tier"] == "candidate"
-    # No degrada el tier del conocido.
+    # Does not downgrade the tier of the known one.
     assert db.get_channel_by_ext(conn, "120363000000000001@g.us")["tier"] == "core"
 
 
@@ -1176,15 +1176,15 @@ def test_discover_handles_null_data(tmp_db):
     assert discovery.discover_whatsapp_channels(conn, run=run) == []
 ```
 
-- [ ] **Step 4: Correr el test y verificar que falla**
+- [ ] **Step 4: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_discovery.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.discovery'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.discovery'`
 
-- [ ] **Step 5: Implementar `alfredo/discovery.py`**
+- [ ] **Step 5: Implement `alfredo/discovery.py`**
 
 ```python
-"""Descubrimiento de canales nuevos (barrido → tier candidate)."""
+"""Discovery of new channels (sweep → tier candidate)."""
 from __future__ import annotations
 
 import json
@@ -1197,7 +1197,7 @@ from alfredo.sources.base import Runner
 def discover_whatsapp_channels(conn, *, run: Runner = run_cmd, limit: int = 200) -> list[str]:
     payload = json.loads(run([config.WACLI_BIN, "chats", "list", "--json", "--limit", str(limit)]))
     nuevos: list[str] = []
-    for chat in (payload.get("data") or []):  # data puede venir null
+    for chat in (payload.get("data") or []):  # data may come back null
         if chat.get("kind") != "group":
             continue
         ext_id = chat["jid"]
@@ -1209,7 +1209,7 @@ def discover_whatsapp_channels(conn, *, run: Runner = run_cmd, limit: int = 200)
     return nuevos
 ```
 
-- [ ] **Step 6: Correr los tests y verificar que pasan**
+- [ ] **Step 6: Run the tests and verify they pass**
 
 Run: `python -m pytest tests/test_discovery.py -v`
 Expected: PASS (2 passed)
@@ -1218,12 +1218,12 @@ Expected: PASS (2 passed)
 
 ```bash
 git add alfredo/seeds.py alfredo/discovery.py tests/fixtures/wacli_chats.json tests/test_discovery.py
-git commit -m "feat: seeds de canales (recon) + descubrimiento → tier candidate"
+git commit -m "feat: channel seeds (recon) + discovery → tier candidate"
 ```
 
 ---
 
-### Task 7: Collector orquestador (watermark-driven)
+### Task 7: Orchestrator collector (watermark-driven)
 
 **Files:**
 - Create: `alfredo/collector.py`
@@ -1233,13 +1233,13 @@ git commit -m "feat: seeds de canales (recon) + descubrimiento → tier candidat
 - Consumes: `db.channels_by_tier`, `db.get_watermark`, `collect_whatsapp`, `collect_gmail`, `Candidate`.
 - Produces:
   - `alfredo.collector.collect_new(conn, *, run: Runner = run_cmd, seed_days: int = config.SEED_DAYS, now: datetime | None = None) -> list[Candidate]`
-    - Recorre canales tier ∈ {core, watch}.
-    - Para cada uno calcula `after` desde el watermark; si no hay watermark usa `now - seed_days`.
-    - WhatsApp: `after` = RFC3339 (`...Z`). Email: agrupa por canal pero la query Gmail es global → para email llama `collect_gmail` UNA vez con el `after_date` mínimo entre canales email (formato `YYYY/MM/DD`), y filtra los candidates a dominios de canales email conocidos en tier core/watch.
-    - Devuelve la lista combinada de Candidates.
-  - `now` inyectable para tests (default `datetime.now(timezone.utc)`).
+    - Iterates over channels with tier ∈ {core, watch}.
+    - For each one it computes `after` from the watermark; if there's no watermark it uses `now - seed_days`.
+    - WhatsApp: `after` = RFC3339 (`...Z`). Email: groups by channel but the Gmail query is global → for email it calls `collect_gmail` ONCE with the minimum `after_date` across email channels (format `YYYY/MM/DD`), and filters the candidates to domains of known email channels in tier core/watch.
+    - Returns the combined list of Candidates.
+  - `now` injectable for tests (default `datetime.now(timezone.utc)`).
 
-- [ ] **Step 1: Escribir el test que falla — `tests/test_collector.py`**
+- [ ] **Step 1: Write the failing test — `tests/test_collector.py`**
 
 ```python
 from datetime import datetime, timezone
@@ -1251,7 +1251,7 @@ from alfredo.seeds import seed_channels
 def test_collect_new_uses_seed_window_when_no_watermark(tmp_db, monkeypatch):
     conn = db.connect()
     db.init_db(conn)
-    # Un solo canal core de WhatsApp para aislar.
+    # A single WhatsApp core channel to isolate.
     db.upsert_channel(conn, kind="whatsapp", ext_id="x@g.us", name="X", tier="core")
 
     seen_after = {}
@@ -1261,7 +1261,7 @@ def test_collect_new_uses_seed_window_when_no_watermark(tmp_db, monkeypatch):
         from alfredo.sources.base import Candidate
         return [Candidate.from_text(channel_kind="whatsapp", channel_ext_id=ext_id,
                 channel_name=name, source_ref="M1", sender="J",
-                ts="2026-06-20T00:00:00Z", text="hola")]
+                ts="2026-06-20T00:00:00Z", text="hi")]
 
     monkeypatch.setattr(collector, "collect_whatsapp", fake_wa)
     monkeypatch.setattr(collector, "collect_gmail", lambda **k: [])
@@ -1269,7 +1269,7 @@ def test_collect_new_uses_seed_window_when_no_watermark(tmp_db, monkeypatch):
     now = datetime(2026, 6, 21, tzinfo=timezone.utc)
     cands = collector.collect_new(conn, seed_days=30, now=now)
     assert [c.source_ref for c in cands] == ["M1"]
-    # after ≈ now - 30d en RFC3339.
+    # after ≈ now - 30d in RFC3339.
     assert seen_after["x@g.us"].startswith("2026-05-22")
 
 
@@ -1301,12 +1301,12 @@ def test_collect_new_skips_ignored_and_candidate(tmp_db, monkeypatch):
                         lambda e, n, **k: called.append(e) or [])
     monkeypatch.setattr(collector, "collect_gmail", lambda **k: [])
     collector.collect_new(conn, now=datetime(2026, 6, 21, tzinfo=timezone.utc))
-    assert called == []  # ni ignored ni candidate se colectan
+    assert called == []  # neither ignored nor candidate get collected
 
 
 def test_collect_new_email_uses_watermark_date(tmp_db, monkeypatch):
-    # Regresión: el watermark de email es 'YYYY-MM-DD' y debe convertirse a
-    # 'YYYY/MM/DD' para la query Gmail `after:`.
+    # Regression: the email watermark is 'YYYY-MM-DD' and must be converted to
+    # 'YYYY/MM/DD' for the Gmail `after:` query.
     conn = db.connect()
     db.init_db(conn)
     db.upsert_channel(conn, kind="email", ext_id="colegio.example", name="C", tier="core")
@@ -1324,15 +1324,15 @@ def test_collect_new_email_uses_watermark_date(tmp_db, monkeypatch):
     assert seen["after_date"] == "2026/06/15"
 ```
 
-- [ ] **Step 2: Correr el test y verificar que falla**
+- [ ] **Step 2: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_collector.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.collector'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.collector'`
 
-- [ ] **Step 3: Implementar `alfredo/collector.py`**
+- [ ] **Step 3: Implement `alfredo/collector.py`**
 
 ```python
-"""Orquestador de colección: lee solo lo nuevo desde watermarks."""
+"""Collection orchestrator: reads only what's new from watermarks."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -1376,9 +1376,9 @@ def collect_new(
                 email_after_dates.append(seed_floor.strftime("%Y-%m-%d"))
 
     if email_domains:
-        # Gmail se consulta global; usamos el after más viejo y filtramos por dominio conocido.
-        # oldest es 'YYYY-MM-DD' (watermark de email o seed_floor); [:10] es defensivo
-        # por si alguna vez llega un timestamp más largo → siempre toma la fecha.
+        # Gmail is queried globally; we use the oldest after and filter by known domain.
+        # oldest is 'YYYY-MM-DD' (email watermark or seed_floor); [:10] is defensive
+        # in case a longer timestamp ever arrives → it always takes the date.
         oldest = min(email_after_dates)
         after_q = oldest[:10].replace("-", "/")  # 'YYYY/MM/DD'
         for c in collect_gmail(after_date=after_q, run=run):
@@ -1387,7 +1387,7 @@ def collect_new(
     return out
 ```
 
-- [ ] **Step 4: Correr los tests y verificar que pasan**
+- [ ] **Step 4: Run the tests and verify they pass**
 
 Run: `python -m pytest tests/test_collector.py -v`
 Expected: PASS (3 passed)
@@ -1396,7 +1396,7 @@ Expected: PASS (3 passed)
 
 ```bash
 git add alfredo/collector.py tests/test_collector.py
-git commit -m "feat: collector orquestador watermark-driven (WhatsApp + Gmail)"
+git commit -m "feat: watermark-driven orchestrator collector (WhatsApp + Gmail)"
 ```
 
 ---
@@ -1414,43 +1414,43 @@ git commit -m "feat: collector orquestador watermark-driven (WhatsApp + Gmail)"
 - Produces:
   - `alfredo.classifier.Verdict` (dataclass): `source_ref: str`, `kind: str`, `status: str`, `title: str`, `detail: str | None`, `due_date: str | None`, `due_time: str | None`, `location: str | None`, `amount: str | None`, `who: str | None`, `confidence: float`, `agent_question: str | None`.
   - `alfredo.classifier.build_prompt(cands: list[Candidate], *, today: str, dismissed_hints: list[str]) -> str`.
-  - `alfredo.classifier.parse_result(result_text: str) -> list[dict]` — strip de fences markdown + `json.loads`.
+  - `alfredo.classifier.parse_result(result_text: str) -> list[dict]` — strip markdown fences + `json.loads`.
   - `alfredo.classifier.classify(cands, *, today, dismissed_hints=(), run=run_cmd) -> list[Verdict]`
-    - Comando: `["claude","-p",prompt,"--output-format","json","--model",CLASSIFIER_MODEL]`, con `run_cmd(..., strip_anthropic_key=True)`.
-    - Parsea el envelope (`{"result": "...", "is_error": ...}`), valida `is_error == False`, parsea `.result` como array, mapea a `Verdict`.
-    - Regla: `kind=="dudoso"` → `status="pending_review"`; `accion`/`aviso` → `status="open"`; `ruido` → se descarta (no genera Verdict).
+    - Command: `["claude","-p",prompt,"--output-format","json","--model",CLASSIFIER_MODEL]`, with `run_cmd(..., strip_anthropic_key=True)`.
+    - Parses the envelope (`{"result": "...", "is_error": ...}`), validates `is_error == False`, parses `.result` as an array, maps to `Verdict`.
+    - Rule: `kind=="uncertain"` → `status="pending_review"`; `action`/`notice` → `status="open"`; `noise` → discarded (generates no Verdict).
 
-- [ ] **Step 1: Crear `alfredo/classifier_prompt.md`** (la rúbrica — §5 del handoff)
+- [ ] **Step 1: Create `alfredo/classifier_prompt.md`** (the rubric — §5 of the handoff)
 
 ```markdown
-Sos Alfredo, un clasificador de mensajes familiares. Decidís qué requiere acción de Ramiro.
+You are Alfredo, a classifier of family messages. You decide what requires action from Ramiro.
 
-Para CADA mensaje devolvé un objeto. Categorías (campo `kind`):
-- "accion": requiere algo de Ramiro (pagar, responder, confirmar asistencia, mandar plata/foto/autorización/vianda, completar trámite, presentarse, decidir).
-- "aviso": tiene fecha/relevancia pero NO pide acción explícita (acto, feriado, cambio de horario, evento). Igual extraé due_date/due_time/location para el futuro calendario.
-- "ruido": charla, stickers, off-topic, info que no le toca.
-- "dudoso": no estás seguro. REGLA DE ORO: ante la duda, NO adivines. Marcá "dudoso" y poné `agent_question` con la pregunta concreta. Nunca inventes una acción ni descartes algo dudoso.
+For EACH message return an object. Categories (`kind` field):
+- "action": requires something from Ramiro (pay, reply, confirm attendance, send money/photo/authorization/lunch, complete a form, show up, decide).
+- "notice": has a date/relevance but does NOT explicitly request action (a school act, holiday, schedule change, event). Still extract due_date/due_time/location for the future calendar.
+- "noise": chatter, stickers, off-topic, info that doesn't concern him.
+- "uncertain": you're not sure. GOLDEN RULE: when in doubt, do NOT guess. Mark "uncertain" and put the concrete question in `agent_question`. Never invent an action nor discard something doubtful.
 
-Campos por objeto:
-{"ref": "<el ref dado>", "kind": "...", "title": "<acción concisa, imperativa>",
- "detail": "<contexto, opcional>", "due_date": "YYYY-MM-DD|null", "due_time": "HH:MM|null",
- "location": "<lugar|null>", "amount": "<monto|null>", "who": "<a quién aplica: hijo/persona|null>",
- "confidence": 0.0, "agent_question": "<solo si dudoso, sino null>"}
+Fields per object:
+{"ref": "<the given ref>", "kind": "...", "title": "<concise, imperative action>",
+ "detail": "<context, optional>", "due_date": "YYYY-MM-DD|null", "due_time": "HH:MM|null",
+ "location": "<place|null>", "amount": "<amount|null>", "who": "<who it applies to: child/person|null>",
+ "confidence": 0.0, "agent_question": "<only if uncertain, otherwise null>"}
 
-Contexto temporal: hoy es {{TODAY}}. Resolvé fechas relativas ("mañana", "el lunes") a fecha absoluta.
+Temporal context: today is {{TODAY}}. Resolve relative dates ("tomorrow", "on Monday") to an absolute date.
 
-Mapa familiar (para saber a quién aplica):
+Family map (to know who it applies to):
 {{FAMILY_MAP}}
 
 {{DISMISSED}}
 
-SALIDA: SOLO un array JSON válido. Sin markdown, sin texto antes ni después.
+OUTPUT: ONLY a valid JSON array. No markdown, no text before or after.
 
-Mensajes a clasificar:
+Messages to classify:
 {{MESSAGES}}
 ```
 
-- [ ] **Step 2: Crear fixture `tests/fixtures/classifier_result.json`** (envelope real de `claude -p`)
+- [ ] **Step 2: Create fixture `tests/fixtures/classifier_result.json`** (real envelope from `claude -p`)
 
 ```json
 {
@@ -1460,11 +1460,11 @@ Mensajes a clasificar:
   "duration_ms": 9000,
   "num_turns": 1,
   "total_cost_usd": 0.05,
-  "result": "[{\"ref\":\"MSG_A\",\"kind\":\"accion\",\"title\":\"Pagar cuota kiosko\",\"detail\":null,\"due_date\":\"2026-06-25\",\"due_time\":null,\"location\":null,\"amount\":null,\"who\":\"Hijo Uno\",\"confidence\":0.95,\"agent_question\":null},{\"ref\":\"MSG_B\",\"kind\":\"ruido\",\"title\":\"charla\",\"confidence\":0.99},{\"ref\":\"MSG_C\",\"kind\":\"dudoso\",\"title\":\"¿Reunión?\",\"confidence\":0.4,\"agent_question\":\"¿Aplica a alguno de los chicos?\"}]"
+  "result": "[{\"ref\":\"MSG_A\",\"kind\":\"action\",\"title\":\"Pagar cuota kiosko\",\"detail\":null,\"due_date\":\"2026-06-25\",\"due_time\":null,\"location\":null,\"amount\":null,\"who\":\"Hijo Uno\",\"confidence\":0.95,\"agent_question\":null},{\"ref\":\"MSG_B\",\"kind\":\"noise\",\"title\":\"charla\",\"confidence\":0.99},{\"ref\":\"MSG_C\",\"kind\":\"uncertain\",\"title\":\"¿Reunión?\",\"confidence\":0.4,\"agent_question\":\"¿Aplica a alguno de los chicos?\"}]"
 }
 ```
 
-- [ ] **Step 3: Escribir el test que falla — `tests/test_classifier.py`**
+- [ ] **Step 3: Write the failing test — `tests/test_classifier.py`**
 
 ```python
 from tests.conftest import load_fixture
@@ -1484,11 +1484,11 @@ def test_build_prompt_injects_context():
     assert "2026-06-21" in prompt
     assert "M1" in prompt and "hola" in prompt
     assert "spam rifa" in prompt
-    assert "{{MESSAGES}}" not in prompt  # placeholders resueltos
+    assert "{{MESSAGES}}" not in prompt  # placeholders resolved
 
 
 def test_parse_result_strips_markdown_fences():
-    fenced = "```json\n[{\"ref\":\"M1\",\"kind\":\"ruido\",\"confidence\":0.9}]\n```"
+    fenced = "```json\n[{\"ref\":\"M1\",\"kind\":\"noise\",\"confidence\":0.9}]\n```"
     rows = classifier.parse_result(fenced)
     assert rows[0]["ref"] == "M1"
 
@@ -1502,9 +1502,9 @@ def test_classify_maps_verdicts_and_status():
         [_cand("MSG_A", "cuota"), _cand("MSG_B", "ja"), _cand("MSG_C", "?")],
         today="2026-06-21", run=run)
     by_ref = {v.source_ref: v for v in verdicts}
-    # ruido se descarta → no aparece.
+    # noise is discarded → does not appear.
     assert set(by_ref) == {"MSG_A", "MSG_C"}
-    assert by_ref["MSG_A"].kind == "accion"
+    assert by_ref["MSG_A"].kind == "action"
     assert by_ref["MSG_A"].status == "open"
     assert by_ref["MSG_A"].due_date == "2026-06-25"
     assert by_ref["MSG_C"].status == "pending_review"
@@ -1520,7 +1520,7 @@ def test_classify_raises_on_error_envelope():
 
 
 def test_classify_chunks_large_input():
-    # 120 candidatos con CHUNK_SIZE=50 → 3 llamadas a claude -p.
+    # 120 candidates with CHUNK_SIZE=50 → 3 calls to claude -p.
     cands = [_cand(f"M{i}", "x") for i in range(120)]
     calls = []
 
@@ -1532,15 +1532,15 @@ def test_classify_chunks_large_input():
     assert len(calls) == 3
 ```
 
-- [ ] **Step 4: Correr el test y verificar que falla**
+- [ ] **Step 4: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_classifier.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.classifier'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.classifier'`
 
-- [ ] **Step 5: Implementar `alfredo/classifier.py`**
+- [ ] **Step 5: Implement `alfredo/classifier.py`**
 
 ```python
-"""El cerebro: clasifica candidatos vía claude -p headless."""
+"""The brain: classifies candidates via headless claude -p."""
 from __future__ import annotations
 
 import json
@@ -1553,11 +1553,11 @@ from alfredo.sources.base import Candidate, Runner
 
 _PROMPT = Path(__file__).parent / "classifier_prompt.md"
 
-# kind → status del item resultante. 'ruido' se descarta.
-_STATUS = {"accion": "open", "aviso": "open", "dudoso": "pending_review"}
+# kind → status of the resulting item. 'noise' is discarded.
+_STATUS = {"action": "open", "notice": "open", "uncertain": "pending_review"}
 
-CHUNK_SIZE = 50          # candidatos por llamada a claude -p (evita prompts gigantes / timeout)
-_CLASSIFY_TIMEOUT = 600  # segundos por chunk
+CHUNK_SIZE = 50          # candidates per claude -p call (avoids giant prompts / timeout)
+_CLASSIFY_TIMEOUT = 600  # seconds per chunk
 
 
 class ClassifierError(Exception):
@@ -1582,12 +1582,12 @@ class Verdict:
 
 def build_prompt(cands: list[Candidate], *, today: str, dismissed_hints) -> str:
     lines = [
-        f"[{c.source_ref}] (canal: {c.channel_name}; de: {c.sender}) {c.text}"
+        f"[{c.source_ref}] (channel: {c.channel_name}; from: {c.sender}) {c.text}"
         for c in cands
     ]
     dismissed = ""
     if dismissed_hints:
-        dismissed = ("Patrones que el usuario ya descartó antes (tratá similares como ruido):\n"
+        dismissed = ("Patterns the user has already dismissed before (treat similar ones as noise):\n"
                      + "\n".join(f"- {h}" for h in dismissed_hints))
     return (_PROMPT.read_text()
             .replace("{{TODAY}}", today)
@@ -1612,8 +1612,8 @@ def classify(
     dismissed_hints=(),
     run: Runner = run_cmd,
 ) -> list[Verdict]:
-    """Clasifica en chunks de CHUNK_SIZE para no mandar un prompt gigante a claude -p
-    (un seed de 30 días puede traer cientos de mensajes → timeout en una sola llamada)."""
+    """Classifies in chunks of CHUNK_SIZE so as not to send a giant prompt to claude -p
+    (a 30-day seed can bring hundreds of messages → timeout on a single call)."""
     verdicts: list[Verdict] = []
     for i in range(0, len(cands), CHUNK_SIZE):
         verdicts += _classify_chunk(
@@ -1637,20 +1637,20 @@ def _classify_chunk(
     raw = run(args, strip_anthropic_key=True, timeout=_CLASSIFY_TIMEOUT)
     envelope = json.loads(raw)
     if envelope.get("is_error"):
-        raise ClassifierError(f"claude -p falló: {envelope.get('result')!r}")
+        raise ClassifierError(f"claude -p failed: {envelope.get('result')!r}")
     rows = parse_result(envelope["result"])
 
     verdicts: list[Verdict] = []
     for r in rows:
-        kind = r.get("kind", "dudoso")
+        kind = r.get("kind", "uncertain")
         status = _STATUS.get(kind)
-        if status is None:  # 'ruido' → descartar
+        if status is None:  # 'noise' → discard
             continue
         verdicts.append(Verdict(
             source_ref=r["ref"],
             kind=kind,
             status=status,
-            title=r.get("title") or "(sin título)",
+            title=r.get("title") or "(no title)",
             detail=r.get("detail"),
             due_date=r.get("due_date"),
             due_time=r.get("due_time"),
@@ -1663,9 +1663,9 @@ def _classify_chunk(
     return verdicts
 ```
 
-Nota: `run_cmd` acepta `strip_anthropic_key` como kwarg; el fake runner de los tests debe aceptar `**kw` (ver test).
+Note: `run_cmd` accepts `strip_anthropic_key` as a kwarg; the fake runner in the tests must accept `**kw` (see test).
 
-- [ ] **Step 6: Correr los tests y verificar que pasan**
+- [ ] **Step 6: Run the tests and verify they pass**
 
 Run: `python -m pytest tests/test_classifier.py -v`
 Expected: PASS (4 passed)
@@ -1674,12 +1674,12 @@ Expected: PASS (4 passed)
 
 ```bash
 git add alfredo/classifier_prompt.md alfredo/classifier.py tests/fixtures/classifier_result.json tests/test_classifier.py
-git commit -m "feat: classifier headless (claude -p) con rúbrica accion/aviso/ruido/dudoso"
+git commit -m "feat: headless classifier (claude -p) with action/notice/noise/uncertain rubric"
 ```
 
 ---
 
-### Task 9: Store (aplicar veredictos, dedup, watermarks, decisions)
+### Task 9: Store (apply verdicts, dedup, watermarks, decisions)
 
 **Files:**
 - Create: `alfredo/store.py`
@@ -1688,12 +1688,12 @@ git commit -m "feat: classifier headless (claude -p) con rúbrica accion/aviso/r
 **Interfaces:**
 - Consumes: `db.connect`, `db.get_channel_by_ext`, `db.set_watermark`, `Candidate`, `classifier.Verdict`.
 - Produces:
-  - `alfredo.store.apply_verdicts(conn, cands: list[Candidate], verdicts: list[Verdict]) -> dict` — devuelve `{"inserted": int, "skipped": int}`. Mapea verdicts por `source_ref` al Candidate; upsert idempotente por `(channel_id, source_ref)` (ON CONFLICT → skip, no pisa estado editado por el usuario); inserta `amount/who/etc.`.
-  - `alfredo.store.advance_watermarks(conn, cands: list[Candidate]) -> None` — por canal, fija watermark al `ts` máximo visto y su `source_ref`.
-  - `alfredo.store.recent_dismissed_titles(conn, limit: int = 20) -> list[str]` — títulos de items `dismissed` (para alimentar al classifier).
-  - `alfredo.store.mark_item(conn, item_id: int, status: str) -> None` — `done`/`dismissed`; setea `done_at` y registra una fila en `decisions`.
+  - `alfredo.store.apply_verdicts(conn, cands: list[Candidate], verdicts: list[Verdict]) -> dict` — returns `{"inserted": int, "skipped": int}`. Maps verdicts by `source_ref` to the Candidate; idempotent upsert by `(channel_id, source_ref)` (ON CONFLICT → skip, does not overwrite state edited by the user); inserts `amount/who/etc.`.
+  - `alfredo.store.advance_watermarks(conn, cands: list[Candidate]) -> None` — per channel, sets the watermark to the maximum `ts` seen and its `source_ref`.
+  - `alfredo.store.recent_dismissed_titles(conn, limit: int = 20) -> list[str]` — titles of `dismissed` items (to feed the classifier).
+  - `alfredo.store.mark_item(conn, item_id: int, status: str) -> None` — `done`/`dismissed`; sets `done_at` and records a row in `decisions`.
 
-- [ ] **Step 1: Escribir el test que falla — `tests/test_store.py`**
+- [ ] **Step 1: Write the failing test — `tests/test_store.py`**
 
 ```python
 from alfredo import db, store
@@ -1708,7 +1708,7 @@ def _setup(tmp_db):
     return conn
 
 
-def _cand(ref, ts, text="hola"):
+def _cand(ref, ts, text="hi"):
     return Candidate.from_text(channel_kind="whatsapp", channel_ext_id="x@g.us",
         channel_name="X", source_ref=ref, sender="J", ts=ts, text=text)
 
@@ -1716,7 +1716,7 @@ def _cand(ref, ts, text="hola"):
 def test_apply_verdicts_inserts_items(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1", "2026-06-20T10:00:00Z", "pagar cuota")]
-    verdicts = [Verdict(source_ref="M1", kind="accion", status="open",
+    verdicts = [Verdict(source_ref="M1", kind="action", status="open",
                         title="Pagar cuota", due_date="2026-06-25", confidence=0.9)]
     res = store.apply_verdicts(conn, cands, verdicts)
     assert res["inserted"] == 1
@@ -1729,9 +1729,9 @@ def test_apply_verdicts_inserts_items(tmp_db):
 def test_apply_verdicts_dedups_by_source_ref(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1", "2026-06-20T10:00:00Z")]
-    v = [Verdict(source_ref="M1", kind="accion", status="open", title="T", confidence=0.9)]
+    v = [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)]
     store.apply_verdicts(conn, cands, v)
-    res2 = store.apply_verdicts(conn, cands, v)  # idempotente
+    res2 = store.apply_verdicts(conn, cands, v)  # idempotent
     assert res2["inserted"] == 0 and res2["skipped"] == 1
     assert conn.execute("SELECT count(*) FROM items").fetchone()[0] == 1
 
@@ -1748,7 +1748,7 @@ def test_advance_watermarks_sets_max_ts(tmp_db):
 def test_mark_item_records_decision(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1", "2026-06-20T10:00:00Z", "rifa")],
-        [Verdict(source_ref="M1", kind="accion", status="open", title="Rifa", confidence=0.9)])
+        [Verdict(source_ref="M1", kind="action", status="open", title="Rifa", confidence=0.9)])
     item_id = conn.execute("SELECT id FROM items WHERE source_ref='M1'").fetchone()[0]
     store.mark_item(conn, item_id, "dismissed")
     row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
@@ -1758,15 +1758,15 @@ def test_mark_item_records_decision(tmp_db):
     assert "Rifa" in store.recent_dismissed_titles(conn)
 ```
 
-- [ ] **Step 2: Correr el test y verificar que falla**
+- [ ] **Step 2: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_store.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.store'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.store'`
 
-- [ ] **Step 3: Implementar `alfredo/store.py`**
+- [ ] **Step 3: Implement `alfredo/store.py`**
 
 ```python
-"""Escritura del source of truth: items, watermarks, decisions."""
+"""Writing to the source of truth: items, watermarks, decisions."""
 from __future__ import annotations
 
 from alfredo import db
@@ -1837,7 +1837,7 @@ def mark_item(conn, item_id: int, status: str) -> None:
     conn.commit()
 ```
 
-- [ ] **Step 4: Correr los tests y verificar que pasan**
+- [ ] **Step 4: Run the tests and verify they pass**
 
 Run: `python -m pytest tests/test_store.py -v`
 Expected: PASS (4 passed)
@@ -1846,12 +1846,12 @@ Expected: PASS (4 passed)
 
 ```bash
 git add alfredo/store.py tests/test_store.py
-git commit -m "feat: store idempotente (items dedup + watermarks + decisions)"
+git commit -m "feat: idempotent store (items dedup + watermarks + decisions)"
 ```
 
 ---
 
-### Task 10: Notifier (1 nota a WhatsApp)
+### Task 10: Notifier (1 note to WhatsApp)
 
 **Files:**
 - Create: `alfredo/notifier.py`
@@ -1860,10 +1860,10 @@ git commit -m "feat: store idempotente (items dedup + watermarks + decisions)"
 **Interfaces:**
 - Consumes: `db`, `config.OWN_JID`, `config.WACLI_BIN`, `Runner`.
 - Produces:
-  - `alfredo.notifier.build_digest(conn, *, today: str) -> str | None` — `None` si no hay nada nuevo que avisar. Si hay, arma 1 línea tipo `📋 3 para revisar · 1 vence mañana (Pagar cuota Club)`. Cuenta: items `pending_review` + items `open` con `due_date` dentro de 2 días.
-  - `alfredo.notifier.notify(conn, *, today: str, run: Runner = run_cmd) -> bool` — si `build_digest` no es None, manda `["wacli","send","text","--to",config.own_jid(),"--message",digest]` y devuelve True; sino False.
+  - `alfredo.notifier.build_digest(conn, *, today: str) -> str | None` — `None` if there's nothing new to report. If there is, it builds 1 line like `📋 3 para revisar · 1 vence mañana (Pagar cuota Club)`. Counts: `pending_review` items + `open` items with `due_date` within 2 days.
+  - `alfredo.notifier.notify(conn, *, today: str, run: Runner = run_cmd) -> bool` — if `build_digest` is not None, sends `["wacli","send","text","--to",config.own_jid(),"--message",digest]` and returns True; otherwise False.
 
-- [ ] **Step 1: Escribir el test que falla — `tests/test_notifier.py`**
+- [ ] **Step 1: Write the failing test — `tests/test_notifier.py`**
 
 ```python
 from alfredo import db, notifier, store
@@ -1891,9 +1891,9 @@ def test_build_digest_none_when_empty(tmp_db):
 def test_build_digest_counts_review_and_due_soon(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1"), _cand("M2")], [
-        Verdict(source_ref="M1", kind="dudoso", status="pending_review",
+        Verdict(source_ref="M1", kind="uncertain", status="pending_review",
                 title="¿Reunión?", confidence=0.4, agent_question="¿quién?"),
-        Verdict(source_ref="M2", kind="accion", status="open",
+        Verdict(source_ref="M2", kind="action", status="open",
                 title="Pagar cuota Club", due_date="2026-06-22", confidence=0.9),
     ])
     digest = notifier.build_digest(conn, today="2026-06-21")
@@ -1905,7 +1905,7 @@ def test_build_digest_counts_review_and_due_soon(tmp_db):
 def test_notify_sends_to_own_jid(tmp_db, local_config):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1")], [
-        Verdict(source_ref="M1", kind="dudoso", status="pending_review",
+        Verdict(source_ref="M1", kind="uncertain", status="pending_review",
                 title="X", confidence=0.4, agent_question="?")])
     sent = {}
 
@@ -1928,15 +1928,15 @@ def test_notify_false_when_nothing(tmp_db):
     assert called == []
 ```
 
-- [ ] **Step 2: Correr el test y verificar que falla**
+- [ ] **Step 2: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_notifier.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.notifier'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.notifier'`
 
-- [ ] **Step 3: Implementar `alfredo/notifier.py`**
+- [ ] **Step 3: Implement `alfredo/notifier.py`**
 
 ```python
-"""Notifier: 1 nota a la nota personal de WhatsApp por corrida."""
+"""Notifier: 1 note to the WhatsApp personal note per run."""
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -1984,7 +1984,7 @@ def notify(conn, *, today: str, run: Runner = run_cmd) -> bool:
     return True
 ```
 
-- [ ] **Step 4: Correr los tests y verificar que pasan**
+- [ ] **Step 4: Run the tests and verify they pass**
 
 Run: `python -m pytest tests/test_notifier.py -v`
 Expected: PASS (4 passed)
@@ -1993,7 +1993,7 @@ Expected: PASS (4 passed)
 
 ```bash
 git add alfredo/notifier.py tests/test_notifier.py
-git commit -m "feat: notifier (1 nota WhatsApp con digest de pendientes)"
+git commit -m "feat: notifier (1 WhatsApp note with digest of pending items)"
 ```
 
 ---
@@ -2008,17 +2008,17 @@ git commit -m "feat: notifier (1 nota WhatsApp con digest de pendientes)"
 **Interfaces:**
 - Consumes: `db`, `seeds`, `discovery`, `collector`, `classifier`, `store`, `notifier`.
 - Produces:
-  - `alfredo.cli.run_pipeline(conn, *, run: Runner = run_cmd, now=None, notify=True) -> dict` — orquesta: discover → collect_new → classify (con `dismissed_hints` de store) → apply_verdicts → advance_watermarks → notify. Devuelve `{"candidates": n, "items": n, "notified": bool}`.
-  - `alfredo.cli.main(argv=None) -> int` — argparse con subcomandos:
+  - `alfredo.cli.run_pipeline(conn, *, run: Runner = run_cmd, now=None, notify=True) -> dict` — orchestrates: discover → collect_new → classify (with `dismissed_hints` from store) → apply_verdicts → advance_watermarks → notify. Returns `{"candidates": n, "items": n, "notified": bool}`.
+  - `alfredo.cli.main(argv=None) -> int` — argparse with subcommands:
     - `run` → `run_pipeline`.
-    - `seed` → `seed_channels` + setea pipeline con ventana SEED_DAYS (idéntico a `run`; la ventana ya es default sin watermark).
-    - `channels [--tier T]` → lista canales.
-    - `channels set <ext_id> <tier>` → cambia tier (registra decision promote/ignore).
-    - `items [--status S]` → lista items.
+    - `seed` → `seed_channels` + sets up the pipeline with a SEED_DAYS window (identical to `run`; the window is already the default with no watermark).
+    - `channels [--tier T]` → lists channels.
+    - `channels set <ext_id> <tier>` → changes tier (records a promote/ignore decision).
+    - `items [--status S]` → lists items.
     - `item <id> done|dismiss` → `store.mark_item`.
-  - `alfredo/__main__.py` llama `sys.exit(cli.main())`.
+  - `alfredo/__main__.py` calls `sys.exit(cli.main())`.
 
-- [ ] **Step 1: Escribir el test que falla — `tests/test_cli.py`**
+- [ ] **Step 1: Write the failing test — `tests/test_cli.py`**
 
 ```python
 from datetime import datetime, timezone
@@ -2048,7 +2048,7 @@ def test_run_pipeline_end_to_end(tmp_db):
 
     res = cli.run_pipeline(conn, run=run,
                            now=datetime(2026, 6, 21, tzinfo=timezone.utc))
-    # MSG_A (único válido del fixture) → clasificado accion → 1 item.
+    # MSG_A (the only valid one in the fixture) → classified as action → 1 item.
     assert res["items"] >= 1
     row = conn.execute("SELECT count(*) FROM items").fetchone()[0]
     assert row >= 1
@@ -2058,7 +2058,7 @@ def test_main_seed_then_channels_filters_by_tier(tmp_db, local_config, capsys):
     assert cli.main(["seed", "--no-run"]) == 0
     cli.main(["channels", "--tier", "core"])
     out = capsys.readouterr().out
-    # El filtro --tier core debe mostrar canales core y NO los candidate.
+    # The --tier core filter must show core channels and NOT the candidate ones.
     assert "Grupo Core Uno" in out
     assert "Grupo Candidato" not in out
 
@@ -2080,22 +2080,22 @@ def test_main_item_dismiss(tmp_db):
     db.upsert_channel(conn, kind="whatsapp", ext_id="x@g.us", name="X", tier="core")
     conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, source_ref) "
-        "VALUES (1,'accion','open','T','M1')")
+        "VALUES (1,'action','open','T','M1')")
     conn.commit()
     assert cli.main(["item", "1", "dismiss"]) == 0
     assert db.connect().execute(
         "SELECT status FROM items WHERE id=1").fetchone()[0] == "dismissed"
 ```
 
-- [ ] **Step 2: Correr el test y verificar que falla**
+- [ ] **Step 2: Run the test and verify it fails**
 
 Run: `python -m pytest tests/test_cli.py -v`
-Expected: FAIL con `ModuleNotFoundError: No module named 'alfredo.cli'`
+Expected: FAIL with `ModuleNotFoundError: No module named 'alfredo.cli'`
 
-- [ ] **Step 3: Implementar `alfredo/cli.py`**
+- [ ] **Step 3: Implement `alfredo/cli.py`**
 
 ```python
-"""CLI de Alfredo: run | seed | channels | items | item."""
+"""Alfredo CLI: run | seed | channels | items | item."""
 from __future__ import annotations
 
 import argparse
@@ -2206,8 +2206,8 @@ def main(argv=None) -> int:
     pc = sub.add_parser("channels", help="lista o cambia tier de canales")
     pc.add_argument("action", nargs="?", choices=["set"], default=None)
     pc.add_argument("ext_id", nargs="?", default=None)
-    pc.add_argument("set_tier", nargs="?", default=None)   # tier para `channels set <ext> <tier>`
-    pc.add_argument("--tier", dest="tier", default=None)   # filtro para listar
+    pc.add_argument("set_tier", nargs="?", default=None)   # tier for `channels set <ext> <tier>`
+    pc.add_argument("--tier", dest="tier", default=None)   # filter for listing
     pc.set_defaults(func=_cmd_channels)
 
     pi = sub.add_parser("items", help="lista items")
@@ -2223,9 +2223,9 @@ def main(argv=None) -> int:
     return args.func(args)
 ```
 
-Nota sobre el parser `channels`: el tier para `channels set <ext_id> <tier>` usa el posicional `set_tier`, y el filtro de listado usa el flag `--tier` (dest `tier`). Son **dest distintos a propósito** — si compartieran dest, argparse pisaría el valor del flag con el default del posicional y `channels --tier core` resolvería a `None` (filtro roto, verificado). `set` lee `args.set_tier`; listar lee `args.tier`.
+Note about the `channels` parser: the tier for `channels set <ext_id> <tier>` uses the positional `set_tier`, and the listing filter uses the `--tier` flag (dest `tier`). They are **deliberately distinct dests** — if they shared a dest, argparse would overwrite the flag's value with the positional's default and `channels --tier core` would resolve to `None` (broken filter, verified). `set` reads `args.set_tier`; listing reads `args.tier`.
 
-- [ ] **Step 4: Crear `alfredo/__main__.py`**
+- [ ] **Step 4: Create `alfredo/__main__.py`**
 
 ```python
 import sys
@@ -2236,43 +2236,43 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-- [ ] **Step 5: Correr los tests y verificar que pasan**
+- [ ] **Step 5: Run the tests and verify they pass**
 
 Run: `python -m pytest tests/test_cli.py -v`
 Expected: PASS (3 passed)
 
-- [ ] **Step 6: Correr toda la suite**
+- [ ] **Step 6: Run the whole suite**
 
 Run: `python -m pytest -v`
-Expected: PASS (todos los tests de tasks 1–11)
+Expected: PASS (all tests from tasks 1–11)
 
 - [ ] **Step 7: Commit**
 
 ```bash
 git add alfredo/cli.py alfredo/__main__.py tests/test_cli.py
-git commit -m "feat: CLI (run/seed/channels/items/item) cableando el pipeline"
+git commit -m "feat: CLI (run/seed/channels/items/item) wiring the pipeline"
 ```
 
 ---
 
-### Task 12: Wrapper de cron y enganche al LaunchAgent
+### Task 12: Cron wrapper and hookup to the LaunchAgent
 
 **Files:**
 - Create: `scripts/alfredo-cron.sh`
-- Modify: `~/Library/LaunchAgents/com.ramiroaraujo.wacli-sync.plist` (cambia ProgramArguments para llamar al wrapper)
+- Modify: `~/Library/LaunchAgents/com.ramiroaraujo.wacli-sync.plist` (changes ProgramArguments to call the wrapper)
 
 **Interfaces:**
 - Consumes: `python -m alfredo run`, `wacli sync --once`.
-- Produces: `scripts/alfredo-cron.sh` que corre el sync y, al terminar, Alfredo.
+- Produces: `scripts/alfredo-cron.sh` that runs the sync and, once finished, Alfredo.
 
-**Nota:** esta tarea toca infra que ya funciona. Hacer backup del plist antes y verificar manualmente.
+**Note:** this task touches infra that already works. Back up the plist beforehand and verify manually.
 
-- [ ] **Step 1: Crear `scripts/alfredo-cron.sh`**
+- [ ] **Step 1: Create `scripts/alfredo-cron.sh`**
 
 ```bash
 #!/usr/bin/env bash
-# Cadencia de Alfredo: sync de WhatsApp y, al terminar, corrida del pipeline.
-# Lo invoca el LaunchAgent com.ramiroaraujo.wacli-sync a las 13:00 y 21:00.
+# Alfredo's cadence: WhatsApp sync and, once finished, a pipeline run.
+# Invoked by the LaunchAgent com.ramiroaraujo.wacli-sync at 13:00 and 21:00.
 set -uo pipefail
 
 ALFREDO_DIR="/Users/ramiroaraujo/Development/alfredo"
@@ -2283,29 +2283,29 @@ echo "[alfredo-cron $(date -u +%FT%TZ)] sync start" >>"$LOG"
 echo "[alfredo-cron $(date -u +%FT%TZ)] sync done, running alfredo" >>"$LOG"
 
 cd "$ALFREDO_DIR" || exit 1
-# ANTHROPIC_API_KEY se remueve dentro del classifier; igual lo dejamos limpio acá.
+# ANTHROPIC_API_KEY is removed inside the classifier; we keep it clean here anyway.
 /opt/homebrew/bin/python3 -m alfredo run >>"$LOG" 2>&1
 echo "[alfredo-cron $(date -u +%FT%TZ)] alfredo done (exit $?)" >>"$LOG"
 ```
 
-- [ ] **Step 2: Hacerlo ejecutable**
+- [ ] **Step 2: Make it executable**
 
 Run: `chmod +x /Users/ramiroaraujo/Development/alfredo/scripts/alfredo-cron.sh`
-Expected: sin salida (éxito)
+Expected: no output (success)
 
-- [ ] **Step 3: Smoke test manual del wrapper (sin cron)**
+- [ ] **Step 3: Manual smoke test of the wrapper (no cron)**
 
 Run: `bash /Users/ramiroaraujo/Development/alfredo/scripts/alfredo-cron.sh && tail -20 ~/.wacli/sync-cron.log`
-Expected: el log muestra `sync start`, `sync done`, `alfredo done (exit 0)`.
+Expected: the log shows `sync start`, `sync done`, `alfredo done (exit 0)`.
 
-- [ ] **Step 4: Backup del plist existente**
+- [ ] **Step 4: Back up the existing plist**
 
 Run: `cp ~/Library/LaunchAgents/com.ramiroaraujo.wacli-sync.plist ~/Library/LaunchAgents/com.ramiroaraujo.wacli-sync.plist.bak`
-Expected: sin salida (éxito)
+Expected: no output (success)
 
-- [ ] **Step 5: Reemplazar `ProgramArguments` del plist para llamar al wrapper**
+- [ ] **Step 5: Replace the plist's `ProgramArguments` to call the wrapper**
 
-Editar `~/Library/LaunchAgents/com.ramiroaraujo.wacli-sync.plist`: reemplazar el bloque `ProgramArguments` actual (los 8 `<string>` de `wacli sync …`) por:
+Edit `~/Library/LaunchAgents/com.ramiroaraujo.wacli-sync.plist`: replace the current `ProgramArguments` block (the 8 `<string>` entries of `wacli sync …`) with:
 
 ```xml
     <key>ProgramArguments</key>
@@ -2315,9 +2315,9 @@ Editar `~/Library/LaunchAgents/com.ramiroaraujo.wacli-sync.plist`: reemplazar el
     </array>
 ```
 
-Dejar intactos `StartCalendarInterval`, `RunAtLoad`, `StandardOutPath`, `StandardErrorPath`.
+Leave `StartCalendarInterval`, `RunAtLoad`, `StandardOutPath`, `StandardErrorPath` intact.
 
-- [ ] **Step 6: Recargar el LaunchAgent**
+- [ ] **Step 6: Reload the LaunchAgent**
 
 Run:
 ```bash
@@ -2325,76 +2325,76 @@ launchctl unload ~/Library/LaunchAgents/com.ramiroaraujo.wacli-sync.plist
 launchctl load ~/Library/LaunchAgents/com.ramiroaraujo.wacli-sync.plist
 launchctl list | grep wacli-sync
 ```
-Expected: aparece `com.ramiroaraujo.wacli-sync` en la lista (cargado).
+Expected: `com.ramiroaraujo.wacli-sync` appears in the list (loaded).
 
-- [ ] **Step 7: Disparo manual del LaunchAgent para validar end-to-end**
+- [ ] **Step 7: Manual trigger of the LaunchAgent to validate end-to-end**
 
 Run: `launchctl start com.ramiroaraujo.wacli-sync && sleep 5 && tail -30 ~/.wacli/sync-cron.log`
-Expected: el log muestra una corrida completa (sync + alfredo). Verificar items con `cd /Users/ramiroaraujo/Development/alfredo && python3 -m alfredo items`.
+Expected: the log shows a complete run (sync + alfredo). Verify items with `cd /Users/ramiroaraujo/Development/alfredo && python3 -m alfredo items`.
 
 - [ ] **Step 8: Commit**
 
 ```bash
 git add scripts/alfredo-cron.sh
-git commit -m "feat: wrapper de cron (sync → alfredo) enganchado al LaunchAgent"
+git commit -m "feat: cron wrapper (sync → alfredo) hooked up to the LaunchAgent"
 ```
 
 ---
 
-## Primer arranque (post-implementación)
+## First startup (post-implementation)
 
-**Paso 0 — crear el config local con los datos privados** (fuera del repo, nunca trackeado).
-Escribir `~/.alfredo/alfredo.local.toml` con el JID propio, el mapa familiar y los canales del recon.
-**Los valores reales (JIDs, nombres, dominios) salen de HANDOFF.md §9 y del mapa familiar §9** — no se reproducen acá para no duplicar PII en un archivo trackeado. Estructura:
+**Step 0 — create the local config with the private data** (outside the repo, never tracked).
+Write `~/.alfredo/alfredo.local.toml` with the own JID, the family map and the recon channels.
+**The real values (JIDs, names, domains) come from HANDOFF.md §9 and the family map §9** — they are not reproduced here so as not to duplicate PII in a tracked file. Structure:
 
 ```toml
-own_jid = "<tu-numero>@s.whatsapp.net"
+own_jid = "<your-number>@s.whatsapp.net"
 
 family_map = """
-<mapa familiar de HANDOFF.md §9: qué hijo va a qué grado/escuela>
+<family map from HANDOFF.md §9: which child goes to which grade/school>
 """
 
-# Un bloque [[channels]] por canal (core/watch/candidate), JIDs de HANDOFF.md §9:
+# One [[channels]] block per channel (core/watch/candidate), JIDs from HANDOFF.md §9:
 [[channels]]
-kind = "whatsapp"        # o "email"
-ext_id = "<jid o dominio>"
-name = "<nombre legible>"
+kind = "whatsapp"        # or "email"
+ext_id = "<jid or domain>"
+name = "<readable name>"
 tier = "core"            # core | watch | candidate | ignored
-# … repetir para cada canal del recon …
+# … repeat for each recon channel …
 ```
 
-> El archivo real ya fue creado en `~/.alfredo/alfredo.local.toml` con los 10 canales del recon durante la sesión de implementación. Verificar/ajustar antes del primer run.
+> The real file was already created at `~/.alfredo/alfredo.local.toml` with the 10 recon channels during the implementation session. Verify/adjust before the first run.
 
-**Paso 1 — seed + corrida inicial** (barrido del último mes):
+**Step 1 — seed + initial run** (sweep of the last month):
 
 ```bash
 cd /Users/ramiroaraujo/Development/alfredo
-.venv/bin/python -m alfredo seed                 # siembra canales del toml + corre ventana de 30 días
-.venv/bin/python -m alfredo items                # revisar lo destilado
-.venv/bin/python -m alfredo channels --tier candidate   # triage de canales nuevos
-.venv/bin/python -m alfredo channels set <jid> core     # promover los que importan
+.venv/bin/python -m alfredo seed                 # seeds channels from the toml + runs a 30-day window
+.venv/bin/python -m alfredo items                # review what was distilled
+.venv/bin/python -m alfredo channels --tier candidate   # triage of new channels
+.venv/bin/python -m alfredo channels set <jid> core     # promote the ones that matter
 ```
 
-A partir de ahí, las corridas incrementales (2x/día) las dispara el LaunchAgent.
+From there on, the incremental runs (2x/day) are triggered by the LaunchAgent.
 
 ---
 
-## Self-Review (checklist del autor)
+## Self-Review (author's checklist)
 
 **Spec coverage (HANDOFF.md):**
 - §3 pipeline `collector → classifier → store → notifier` → Tasks 4–11. ✓
-- §4 modelo de datos (channels/items/watermarks/decisions) → Task 2 schema. ✓
-- §5 rúbrica classifier (accion/aviso/ruido/dudoso, regla de oro) → Task 8 prompt + mapping. ✓
-- §6 triage y ciclo de vida (pending_review→open→done; dismissed; candidate channels) → Tasks 6 (discovery), 9 (mark_item/decisions), 11 (CLI channels/item). ✓
-- §7 notificación (1 nota WhatsApp) → Task 10. ✓
-- §8 Fase 1 + seed último mes → Task 11 (seed) + sección "Primer arranque". ✓
-- §9 inventario de canales (core + candidatos) → Task 6 seeds. ✓
-- §10 tooling verificado (wacli/gws/claude) → de-riskeado en sesión; comandos exactos en Tasks 4/5/8/10. ✓
-- Watermark / "solo lo nuevo" / dedup por (channel_id, source_ref) → Tasks 7 + 9. ✓
-- Aprendizaje (consultar decisions) → versión MVP: `recent_dismissed_titles` alimenta al classifier (Task 8/9/11). Pattern-matching completo queda como mejora futura (documentado).
+- §4 data model (channels/items/watermarks/decisions) → Task 2 schema. ✓
+- §5 classifier rubric (action/notice/noise/uncertain, golden rule) → Task 8 prompt + mapping. ✓
+- §6 triage and lifecycle (pending_review→open→done; dismissed; candidate channels) → Tasks 6 (discovery), 9 (mark_item/decisions), 11 (CLI channels/item). ✓
+- §7 notification (1 WhatsApp note) → Task 10. ✓
+- §8 Phase 1 + seed of the last month → Task 11 (seed) + the "First startup" section. ✓
+- §9 channel inventory (core + candidates) → Task 6 seeds. ✓
+- §10 verified tooling (wacli/gws/claude) → de-risked in session; exact commands in Tasks 4/5/8/10. ✓
+- Watermark / "only what's new" / dedup by (channel_id, source_ref) → Tasks 7 + 9. ✓
+- Learning (consulting decisions) → MVP version: `recent_dismissed_titles` feeds the classifier (Task 8/9/11). Full pattern-matching is left as a future improvement (documented).
 
-**Deferred a Fase 2 (consistente con el handoff §8):** listener `wacli sync --follow --webhook`, chat de comandos, UI de revisión, calendario desde `aviso`, identificación fina de remitentes de las otras escuelas (Escuela del Sol, Jardín de los Cerezos) y confirmación de JIDs faltantes (Hermanos, Cuerpo A) — se resuelven por triage en runtime.
+**Deferred to Phase 2 (consistent with handoff §8):** `wacli sync --follow --webhook` listener, command chat, review UI, calendar from `notice`, fine-grained identification of senders from the other schools (Escuela del Sol, Jardín de los Cerezos) and confirmation of missing JIDs (Hermanos, Cuerpo A) — resolved by triage at runtime.
 
-**Type consistency:** `Candidate` (campos), `Verdict` (campos + status mapping), `Runner` y firmas de `collect_whatsapp(ext_id,name,*,after,run,limit)` / `collect_gmail(*,after_date,run,max_results)` / `classify(...,run)` / `apply_verdicts(conn,cands,verdicts)` consistentes entre tasks. Fakes de test aceptan `**kw` donde el real recibe `strip_anthropic_key`. ✓
+**Type consistency:** `Candidate` (fields), `Verdict` (fields + status mapping), `Runner` and the signatures of `collect_whatsapp(ext_id,name,*,after,run,limit)` / `collect_gmail(*,after_date,run,max_results)` / `classify(...,run)` / `apply_verdicts(conn,cands,verdicts)` consistent across tasks. Test fakes accept `**kw` where the real one receives `strip_anthropic_key`. ✓
 
-**Placeholders:** sin TODO/TBD; todo el código y los comandos están completos. Los `{{...}}` del prompt son marcadores que `build_prompt` resuelve (testeado). ✓
+**Placeholders:** no TODO/TBD; all the code and commands are complete. The prompt's `{{...}}` are markers that `build_prompt` resolves (tested). ✓
