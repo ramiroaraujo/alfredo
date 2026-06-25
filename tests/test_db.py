@@ -13,7 +13,7 @@ def test_init_db_creates_tables(tmp_db):
 def test_init_db_is_idempotent(tmp_db):
     conn = db.connect()
     db.init_db(conn)
-    db.init_db(conn)  # no debe explotar
+    db.init_db(conn)  # must not blow up
     assert conn.execute("SELECT count(*) FROM channels").fetchone()[0] == 0
 
 
@@ -24,8 +24,8 @@ def test_upsert_channel_inserts_then_returns_same_id(tmp_db):
     again = db.upsert_channel(conn, kind="whatsapp", ext_id="x@g.us", name="X2", tier="watch")
     assert cid == again
     row = db.get_channel_by_ext(conn, "x@g.us")
-    assert row["tier"] == "core"  # no pisa tier existente
-    assert row["name"] == "X2"    # sí actualiza nombre
+    assert row["tier"] == "core"  # does not overwrite existing tier
+    assert row["name"] == "X2"    # but does update name
 
 
 def test_watermark_roundtrip(tmp_db):
@@ -57,22 +57,22 @@ def test_init_db_has_reminder_columns(tmp_db):
 
 def test_migrate_adds_columns_to_old_items_table(tmp_db):
     conn = db.connect()
-    # Simula un schema viejo de items sin las columnas nuevas. Incluye status y
-    # due_date porque schema.sql crea índices sobre esas columnas (idx_items_status,
-    # idx_items_due) y el executescript incondicional de init_db los recrea.
+    # Simulates an old items schema without the new columns. Includes status and
+    # due_date because schema.sql creates indexes on those columns (idx_items_status,
+    # idx_items_due) and init_db's unconditional executescript recreates them.
     conn.executescript(
         "CREATE TABLE items (id INTEGER PRIMARY KEY, channel_id INTEGER, "
         "kind TEXT, status TEXT, title TEXT, due_date TEXT, source_ref TEXT)"
     )
     conn.commit()
-    db.init_db(conn)  # debe migrar sin romper
+    db.init_db(conn)  # must migrate without breaking
     cols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
     assert {"reminder_id", "reminder_synced_at", "urgency"} <= cols
 
 
 def test_migrate_adds_source_ts_to_old_db(tmp_db):
     conn = db.connect()
-    # tabla items "vieja" sin las columnas nuevas
+    # "old" items table without the new columns
     conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, channel_id INTEGER, "
                  "kind TEXT, status TEXT, title TEXT, source_ref TEXT)")
     db._migrate(conn, db._ITEM_COLUMNS)

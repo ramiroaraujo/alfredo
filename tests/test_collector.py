@@ -7,7 +7,7 @@ from alfredo.seeds import seed_channels
 def test_collect_new_uses_seed_window_when_no_watermark(tmp_db, monkeypatch):
     conn = db.connect()
     db.init_db(conn)
-    # Un solo canal core de WhatsApp para aislar.
+    # A single core WhatsApp channel to isolate.
     db.upsert_channel(conn, kind="whatsapp", ext_id="x@g.us", name="X", tier="core")
 
     seen_after = {}
@@ -25,7 +25,7 @@ def test_collect_new_uses_seed_window_when_no_watermark(tmp_db, monkeypatch):
     now = datetime(2026, 6, 21, tzinfo=timezone.utc)
     cands = collector.collect_new(conn, seed_days=30, now=now)
     assert [c.source_ref for c in cands] == ["M1"]
-    # after ≈ now - 30d en RFC3339.
+    # after ≈ now - 30d in RFC3339.
     assert seen_after["x@g.us"].startswith("2026-05-22")
 
 
@@ -57,12 +57,12 @@ def test_collect_new_skips_ignored_and_candidate(tmp_db, monkeypatch):
                         lambda e, n, **k: called.append(e) or [])
     monkeypatch.setattr(collector, "collect_gmail", lambda **k: [])
     collector.collect_new(conn, now=datetime(2026, 6, 21, tzinfo=timezone.utc))
-    assert called == []  # ni ignored ni candidate se colectan
+    assert called == []  # neither ignored nor candidate are collected
 
 
 def test_collect_new_email_uses_watermark_date(tmp_db, monkeypatch):
-    # Regresión: el watermark de email es 'YYYY-MM-DD' y debe convertirse a
-    # 'YYYY/MM/DD' para la query Gmail `after:`.
+    # Regression: the email watermark is 'YYYY-MM-DD' and must be converted to
+    # 'YYYY/MM/DD' for the Gmail `after:` query.
     conn = db.connect()
     db.init_db(conn)
     db.upsert_channel(conn, kind="email", ext_id="colegio.example", name="C", tier="core")

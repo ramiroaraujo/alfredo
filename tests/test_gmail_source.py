@@ -17,12 +17,12 @@ def test_collect_gmail_parses_messages():
     assert len(cands) == 2
     c = cands[0]
     assert c.channel_kind == "email"
-    assert c.channel_ext_id == "colegio.example"   # dominio del remitente
+    assert c.channel_ext_id == "colegio.example"   # sender's domain
     assert c.sender == "secretaria@colegio.example"
     assert c.source_ref == "<abc@colegio.example>"
     assert c.ts == "2026-06-19"  # RFC2822 'Fri, 19 Jun 2026 ...' → YYYY-MM-DD
     assert "encuentro" in c.text.lower()
-    assert "Próximo encuentro" in c.text  # subject incluido
+    assert "Próximo encuentro" in c.text  # subject included
 
 
 def test_collect_gmail_builds_after_query():
@@ -35,7 +35,7 @@ def test_collect_gmail_builds_after_query():
 
 
 def test_collect_gmail_handles_null_messages():
-    # gws puede devolver messages null cuando el inbox no tiene resultados.
+    # gws can return null messages when the inbox has no results.
     def run(args):
         return '{"messages": null}'
     assert gmail.collect_gmail(after_date=None, run=run) == []

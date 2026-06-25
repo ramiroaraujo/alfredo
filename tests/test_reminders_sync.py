@@ -12,7 +12,7 @@ def _setup(tmp_db):
     return conn
 
 
-def _accion(conn, ref, title, urgency="none"):
+def _action(conn, ref, title, urgency="none"):
     store.apply_verdicts(conn,
         [Candidate.from_text(channel_kind="whatsapp", channel_ext_id="x@g.us",
             channel_name="Grupo X", source_ref=ref, sender="J",
@@ -33,16 +33,16 @@ def make_run(list_json, calls):
     return run
 
 
-def test_sync_pushes_open_accion(tmp_db):
+def test_sync_pushes_open_action(tmp_db):
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "Pagar cuota", urgency="high")
+    iid = _action(conn, "M1", "Pagar cuota", urgency="high")
     calls = []
     res = reminders_sync.sync(conn, run=make_run("[]", calls))
     assert res["pushed"] == 1
-    # se marcó como pusheado
+    # marked as pushed
     assert conn.execute("SELECT reminder_synced_at FROM items WHERE id=?",
                         (iid,)).fetchone()[0] is not None
-    # el add lleva el marcador y la prioridad
+    # the add carries the marker and the priority
     add = [c for c in calls if "add" in c][0]
     assert f"[alfredo:{iid}]" in add[add.index("--notes") + 1]
     assert add[add.index("--priority") + 1] == "high"
@@ -50,7 +50,7 @@ def test_sync_pushes_open_accion(tmp_db):
 
 def test_sync_reconcile_completed_marks_done(tmp_db):
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "T")
+    iid = _action(conn, "M1", "T")
     store.mark_reminder_pushed(conn, iid)
     lst = json.dumps([{"externalId": "E1", "isCompleted": True,
                        "notes": f"[alfredo:{iid}]", "title": "T"}])
@@ -60,9 +60,9 @@ def test_sync_reconcile_completed_marks_done(tmp_db):
 
 def test_sync_reconcile_deleted_marks_dismissed(tmp_db):
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "T")
+    iid = _action(conn, "M1", "T")
     store.mark_reminder_pushed(conn, iid)
-    # lista vacía → el reminder fue borrado
+    # empty list → the reminder was deleted
     reminders_sync.sync(conn, run=make_run("[]", []))
     assert conn.execute("SELECT status FROM items WHERE id=?",
                         (iid,)).fetchone()[0] == "dismissed"
@@ -70,7 +70,7 @@ def test_sync_reconcile_deleted_marks_dismissed(tmp_db):
 
 def test_sync_backfills_external_id(tmp_db):
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "T")
+    iid = _action(conn, "M1", "T")
     store.mark_reminder_pushed(conn, iid)
     lst = json.dumps([{"externalId": "EXT-7", "isCompleted": False,
                        "notes": f"[alfredo:{iid}]", "title": "T"}])
@@ -81,9 +81,9 @@ def test_sync_backfills_external_id(tmp_db):
 
 def test_sync_forward_completes_done_item(tmp_db):
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "T")
+    iid = _action(conn, "M1", "T")
     store.mark_reminder_pushed(conn, iid)
-    store.mark_item(conn, iid, "done")  # marcado done por CLI
+    store.mark_item(conn, iid, "done")  # marked done by CLI
     lst = json.dumps([{"externalId": "E1", "isCompleted": False,
                        "notes": f"[alfredo:{iid}]", "title": "T"}])
     calls = []
@@ -93,9 +93,9 @@ def test_sync_forward_completes_done_item(tmp_db):
 
 def test_sync_forward_deletes_dismissed_item(tmp_db):
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "T")
+    iid = _action(conn, "M1", "T")
     store.mark_reminder_pushed(conn, iid)
-    store.mark_item(conn, iid, "dismissed")  # dismissed por CLI, reminder sigue vivo
+    store.mark_item(conn, iid, "dismissed")  # dismissed by CLI, reminder still alive
     lst = json.dumps([{"externalId": "E1", "isCompleted": False,
                        "notes": f"[alfredo:{iid}]", "title": "T"}])
     calls = []
@@ -105,39 +105,39 @@ def test_sync_forward_deletes_dismissed_item(tmp_db):
 
 def test_sync_reconcile_deleted_no_spurious_delete(tmp_db):
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "T")
+    iid = _action(conn, "M1", "T")
     store.mark_reminder_pushed(conn, iid)
     calls = []
-    reminders_sync.sync(conn, run=make_run("[]", calls))  # lista vacía → borrado
+    reminders_sync.sync(conn, run=make_run("[]", calls))  # empty list → deleted
     assert conn.execute("SELECT status FROM items WHERE id=?", (iid,)).fetchone()[0] == "dismissed"
-    assert not any("delete" in c for c in calls)  # no debe llamar delete (el reminder ya no existe)
+    assert not any("delete" in c for c in calls)  # must not call delete (the reminder no longer exists)
 
 
 def test_sync_resync_updated_item_deletes_old_and_recreates(tmp_db):
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "Pagar cuota")
+    iid = _action(conn, "M1", "Pagar cuota")
     store.mark_reminder_pushed(conn, iid)
     store.set_reminder_id(conn, iid, "OLD")
-    # update dispara re-sync: synced_at NULL, reminder_id conservado ("OLD")
+    # update triggers re-sync: synced_at NULL, reminder_id preserved ("OLD")
     store.update_item_fields(conn, iid, title="Pagar cuota marzo", detail=None,
                              due_date=None, due_time=None, urgency="high")
     calls = []
     reminders_sync.sync(conn, run=make_run("[]", calls))
-    assert any("delete" in c and "OLD" in c for c in calls)   # borró el viejo
-    assert any("add" in c for c in calls)                       # recreó
+    assert any("delete" in c and "OLD" in c for c in calls)   # deleted the old one
+    assert any("add" in c for c in calls)                       # recreated it
     row = conn.execute("SELECT reminder_synced_at, reminder_id FROM items WHERE id=?",
                        (iid,)).fetchone()
-    assert row["reminder_synced_at"] is not None                 # re-pusheado
-    assert row["reminder_id"] is None                            # viejo limpiado
+    assert row["reminder_synced_at"] is not None                 # re-pushed
+    assert row["reminder_id"] is None                            # old one cleared
 
 
 def test_sync_push_deletes_all_duplicate_markers(tmp_db):
-    # Regresión: un item en cola de push (synced_at NULL) puede tener varios
-    # reminders vivos con su mismo marcador [alfredo:N] (huérfanos de updates
-    # previos donde reminder_id quedó NULL). El push debe borrarlos TODOS y
-    # recrear exactamente uno, no acumular un duplicado más.
+    # Regression: an item queued for push (synced_at NULL) can have several
+    # live reminders carrying its same marker [alfredo:N] (orphans from previous
+    # updates where reminder_id was left NULL). The push must delete them ALL and
+    # recreate exactly one, not accumulate yet another duplicate.
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "Preparar Encuentro", urgency="high")
+    iid = _action(conn, "M1", "Preparar Encuentro", urgency="high")
     lst = json.dumps([
         {"externalId": "DUP1", "isCompleted": False,
          "notes": f"[alfredo:{iid}]", "title": "version vieja"},
@@ -149,13 +149,13 @@ def test_sync_push_deletes_all_duplicate_markers(tmp_db):
     calls = []
     reminders_sync.sync(conn, run=make_run(lst, calls))
     for ext in ("DUP1", "DUP2", "DUP3"):
-        assert any("delete" in c and ext in c for c in calls), f"falta borrar {ext}"
-    assert sum(1 for c in calls if "add" in c) == 1  # recrea exactamente uno
+        assert any("delete" in c and ext in c for c in calls), f"missing delete for {ext}"
+    assert sum(1 for c in calls if "add" in c) == 1  # recreates exactly one
 
 
 def test_sync_deletes_merged_reminder(tmp_db):
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "T")
+    iid = _action(conn, "M1", "T")
     store.mark_reminder_pushed(conn, iid)
     store.mark_merged(conn, iid, 999)
     lst = json.dumps([{"externalId": "E1", "isCompleted": False,
@@ -167,9 +167,9 @@ def test_sync_deletes_merged_reminder(tmp_db):
 
 def test_sync_deletes_merged_reminder_even_when_unsynced(tmp_db):
     conn = _setup(tmp_db)
-    iid = _accion(conn, "M1", "T")
-    # NO se llama mark_reminder_pushed → reminder_synced_at queda NULL,
-    # pero el reminder está vivo (update no flusheado antes del merge).
+    iid = _action(conn, "M1", "T")
+    # mark_reminder_pushed is NOT called → reminder_synced_at stays NULL,
+    # but the reminder is alive (update not flushed before the merge).
     store.mark_merged(conn, iid, 999)
     lst = json.dumps([{"externalId": "E1", "isCompleted": False,
                        "notes": f"[alfredo:{iid}]", "title": "T"}])
@@ -181,7 +181,7 @@ def test_sync_deletes_merged_reminder_even_when_unsynced(tmp_db):
 def test_build_notes_whatsapp_with_ts():
     notes = reminders_sync.build_notes("d", "Grupo X", 5, kind="whatsapp",
                                        source_ts="2026-06-01T01:03:41Z")
-    assert "vía Grupo X · 31/05 22:03" in notes   # UTC 01:03 → Buenos Aires (-3) = 31/05 22:03
+    assert "vía Grupo X · 31/05 22:03" in notes   # UTC 01:03 → Buenos Aires (-3) = 31/05 22:03 (local time)
     assert "[alfredo:5]" in notes
 
 
@@ -197,17 +197,17 @@ def test_build_notes_email_with_msgid(monkeypatch):
     notes = reminders_sync.build_notes("d", "Colegio", 9, kind="email",
                                        source_ref="abc$def@colegio.example")
     assert "https://mail.google.com/mail/u/0/#search/rfc822msgid:" in notes
-    assert "abc%24def%40colegio.example" in notes   # URL-encodeado ($→%24, @→%40)
+    assert "abc%24def%40colegio.example" in notes   # URL-encoded ($→%24, @→%40)
     assert "[alfredo:9]" in notes
 
 
 def test_build_notes_email_without_msgid():
     notes = reminders_sync.build_notes("d", "Colegio", 9, kind="email",
-                                       source_ref="deadbeef1234")   # sin @ → id interno, no Message-ID
+                                       source_ref="deadbeef1234")   # no @ → internal id, not a Message-ID
     assert "mail.google.com" not in notes
     assert "vía Colegio" in notes
 
 
 def test_local_hhmm_invalid_returns_none():
     assert reminders_sync._local_hhmm("") is None
-    assert reminders_sync._local_hhmm("no-es-fecha") is None
+    assert reminders_sync._local_hhmm("not-a-date") is None

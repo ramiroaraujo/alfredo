@@ -2,7 +2,7 @@ from alfredo import config
 
 
 def test_accessors_empty_when_no_local_file(tmp_db):
-    # tmp_db apunta ALFREDO_HOME a un tmp sin alfredo.local.toml.
+    # tmp_db points ALFREDO_HOME at a tmp dir without alfredo.local.toml.
     assert config.own_jid() == ""
     assert config.family_map() == ""
     assert config.seed_channel_defs() == []

@@ -20,7 +20,7 @@ def test_build_digest_none_when_empty(tmp_db):
     assert notifier.build_digest(conn, today="2026-06-21") is None
 
 
-def test_build_digest_counts_review_and_due_soon_avisos(tmp_db):
+def test_build_digest_counts_review_and_due_soon_notices(tmp_db):
     conn = _setup(tmp_db)
     store.apply_verdicts(conn, [_cand("M1"), _cand("M2")], [
         Verdict(source_ref="M1", kind="uncertain", status="pending_review",
@@ -34,9 +34,9 @@ def test_build_digest_counts_review_and_due_soon_avisos(tmp_db):
     assert "Acto fin de año" in digest
 
 
-def test_build_digest_ignores_open_acciones(tmp_db):
+def test_build_digest_ignores_open_actions(tmp_db):
     conn = _setup(tmp_db)
-    # Una acción open con fecha próxima NO debe disparar el digest (va a Reminders).
+    # An open action with a near due date must NOT trigger the digest (it goes to Reminders).
     store.apply_verdicts(conn, [_cand("M1")], [
         Verdict(source_ref="M1", kind="action", status="open",
                 title="Pagar algo", due_date="2026-06-22", confidence=0.9)])
@@ -69,7 +69,7 @@ def test_digest_includes_new_breakdown(tmp_db):
 
 
 def test_digest_fires_on_new_only(tmp_db):
-    conn = _setup(tmp_db)   # no pending_review, no avisos due-soon
+    conn = _setup(tmp_db)   # no pending_review, no due-soon notices
     assert notifier.build_digest(conn, today="2026-06-21", new_by_kind={"action": 1}) is not None
     assert notifier.build_digest(conn, today="2026-06-21", new_by_kind=None) is None
 

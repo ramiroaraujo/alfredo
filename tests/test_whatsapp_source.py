@@ -17,7 +17,7 @@ def test_collect_whatsapp_parses_and_filters():
         "120363000000000001@g.us", "Grupo Core Uno",
         after="2026-06-18T00:00:00Z", run=make_runner(captured),
     )
-    # Filtra FromMe y texto vacío → queda solo MSG_A.
+    # Filters out FromMe and empty text → only MSG_A remains.
     assert [c.source_ref for c in cands] == ["MSG_A"]
     c = cands[0]
     assert c.channel_kind == "whatsapp"
@@ -44,7 +44,7 @@ def test_collect_whatsapp_no_after_omits_flag():
 
 
 def test_collect_whatsapp_handles_null_messages():
-    # wacli devuelve messages null para un canal sin mensajes en la ventana.
+    # wacli returns null messages for a channel with no messages in the window.
     def run(args):
         return '{"success": true, "data": {"messages": null}}'
     assert whatsapp.collect_whatsapp("x@g.us", "X", after=None, run=run) == []
@@ -87,14 +87,14 @@ def test_collect_dm_includes_from_me_context():
 
     cands = whatsapp.collect_whatsapp("111@s.whatsapp.net", "Contacto Uno", after=None, run=run)
     by = {c.source_ref: c for c in cands}
-    assert set(by) == {"A", "B"}            # Revoked C excluido; FromMe B incluido (es DM)
+    assert set(by) == {"A", "B"}            # Revoked C excluded; FromMe B included (it's a DM)
     assert by["B"].sender == "Ramiro (vos)"
     assert by["A"].sender == "Contacto Uno"
 
 
 def test_collect_whatsapp_uses_filename_and_caption_for_media():
-    # Adjuntos: wacli pone DisplayText='Sent document' y esconde la data en
-    # Filename/MediaCaption. La fecha del cumple vive en el nombre del PDF.
+    # Attachments: wacli sets DisplayText='Sent document' and hides the data in
+    # Filename/MediaCaption. The birthday date lives in the PDF filename.
     msgs = {"data": {"messages": [
         {"MsgID": "DOC", "FromMe": False, "SenderName": "Melody",
          "Timestamp": "2026-06-23T01:17:37Z",
@@ -112,12 +112,12 @@ def test_collect_whatsapp_uses_filename_and_caption_for_media():
     assert "invitacion-SAM-26-06-26.pdf" in text
     assert "Recordatorio" in text
     assert "Sent document" not in text
-    assert cands[0].media_type == "document"   # marcado para enriquecer con visión
+    assert cands[0].media_type == "document"   # marked to be enriched with vision
 
 
 def test_collect_whatsapp_keeps_caption_less_image_for_enrichment():
-    # Imagen sin caption ni filename: ya NO se saltea. Se emite con media_type
-    # para que el paso de enriquecimiento la baje y la lea con visión.
+    # Image with no caption nor filename: it is NO longer skipped. It is emitted with
+    # media_type so the enrichment step downloads it and reads it with vision.
     msgs = {"data": {"messages": [
         {"MsgID": "IMG", "FromMe": False, "SenderName": "X",
          "Timestamp": "2026-06-23T01:17:37Z",
@@ -135,7 +135,7 @@ def test_collect_whatsapp_keeps_caption_less_image_for_enrichment():
 
 
 def test_collect_whatsapp_skips_non_visual_media():
-    # audio/video/sticker no tienen valor de visión → se saltean en el collector.
+    # audio/video/sticker have no vision value → they are skipped in the collector.
     msgs = {"data": {"messages": [
         {"MsgID": "AUD", "FromMe": False, "SenderName": "Anita",
          "Timestamp": "2026-06-23T01:17:37Z",
@@ -154,8 +154,8 @@ def test_collect_whatsapp_skips_non_visual_media():
 
 
 def test_collect_whatsapp_skips_empty_text_placeholder():
-    # wacli renderiza '(message)' cuando un mensaje no-media no tiene texto util
-    # (reacciones, replies vacios, tipos no soportados). No debe entrar como item.
+    # wacli renders '(message)' when a non-media message has no useful text
+    # (reactions, empty replies, unsupported types). It must not enter as an item.
     msgs = {"data": {"messages": [
         {"MsgID": "M1", "FromMe": False, "SenderName": "Gisele",
          "Timestamp": "2026-06-20T10:00:00Z", "DisplayText": "(message)"},
@@ -181,8 +181,8 @@ def test_collect_whatsapp_text_message_has_no_media_type():
 
 
 def test_collect_whatsapp_paginates_until_short_page():
-    # wacli corta en `limit`. El collector debe paginar avanzando --after hasta una
-    # página corta, deduplicando el mensaje de borde (--after inclusivo).
+    # wacli cuts off at `limit`. The collector must paginate by advancing --after until a
+    # short page, deduplicating the boundary message (--after is inclusive).
     pages = [
         [{"MsgID": "A", "Timestamp": "2026-06-01T00:00:00Z", "Text": "a", "SenderName": "x"},
          {"MsgID": "B", "Timestamp": "2026-06-02T00:00:00Z", "Text": "b", "SenderName": "x"}],
@@ -200,14 +200,14 @@ def test_collect_whatsapp_paginates_until_short_page():
 
     cands = whatsapp.collect_whatsapp("g@g.us", "X", after="2026-05-01T00:00:00Z",
                                       run=run, limit=2)
-    assert [c.source_ref for c in cands] == ["A", "B", "C"]   # sin duplicar B/C
+    assert [c.source_ref for c in cands] == ["A", "B", "C"]   # without duplicating B/C
     assert len(calls) == 3
-    # la 2da página avanza el cursor --after al último ts de la 1ra
+    # the 2nd page advances the --after cursor to the last ts of the 1st
     assert calls[1][calls[1].index("--after") + 1] == "2026-06-02T00:00:00Z"
 
 
 def test_collect_whatsapp_stops_when_page_has_no_new_messages():
-    # wacli devuelve siempre la misma página llena (sin avance real) → no loop infinito.
+    # wacli always returns the same full page (no real progress) → no infinite loop.
     page = [{"MsgID": "A", "Timestamp": "2026-06-01T00:00:00Z", "Text": "a", "SenderName": "x"},
             {"MsgID": "B", "Timestamp": "2026-06-01T00:00:00Z", "Text": "b", "SenderName": "x"}]
     calls = []
@@ -218,7 +218,7 @@ def test_collect_whatsapp_stops_when_page_has_no_new_messages():
 
     cands = whatsapp.collect_whatsapp("g@g.us", "X", after=None, run=run, limit=2)
     assert [c.source_ref for c in cands] == ["A", "B"]
-    assert len(calls) == 2   # 2da llamada no trae nada nuevo → corta
+    assert len(calls) == 2   # 2nd call brings nothing new → stops
 
 
 def test_collect_whatsapp_retries_on_store_lock(monkeypatch):
@@ -236,7 +236,7 @@ def test_collect_whatsapp_retries_on_store_lock(monkeypatch):
 
     cands = whatsapp.collect_whatsapp("g@g.us", "X", after=None, run=run)
     assert [c.source_ref for c in cands] == ["A"]
-    assert state["n"] == 2   # reintentó tras el lock
+    assert state["n"] == 2   # retried after the lock
 
 
 def test_collect_group_skips_from_me():
@@ -252,4 +252,4 @@ def test_collect_group_skips_from_me():
         return json.dumps(msgs)
 
     cands = whatsapp.collect_whatsapp("333@g.us", "Grupo", after=None, run=run)
-    assert {c.source_ref for c in cands} == {"A"}   # FromMe B excluido en grupo
+    assert {c.source_ref for c in cands} == {"A"}   # FromMe B excluded in a group

@@ -4,9 +4,9 @@ import pytest
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
-# Config local de prueba: datos 100% SINTÉTICOS (sin PII real — ni teléfonos,
-# ni nombres de hijos, ni JIDs reales). Los JIDs sintéticos se reusan en los
-# demás fixtures (wacli_chats.json, wacli_messages.json) para que matcheen.
+# Local test config: 100% SYNTHETIC data (no real PII — no phone numbers,
+# no children's names, no real JIDs). The synthetic JIDs are reused across the
+# other fixtures (wacli_chats.json, wacli_messages.json) so they match.
 LOCAL_CONFIG_TOML = '''\
 own_jid = "5490000000000@s.whatsapp.net"
 family_map = "- Hijo Uno -> Grado A.\\n- Hija Dos -> Grado B."
@@ -39,7 +39,7 @@ tier = "core"
 
 @pytest.fixture
 def tmp_db(tmp_path, monkeypatch):
-    """DB sqlite temporal; redirige config.ALFREDO_HOME y config.DB_PATH."""
+    """Temporary sqlite DB; redirects config.ALFREDO_HOME and config.DB_PATH."""
     from alfredo import config
 
     db_path = tmp_path / "alfredo.db"
@@ -50,7 +50,7 @@ def tmp_db(tmp_path, monkeypatch):
 
 @pytest.fixture
 def local_config(tmp_db, tmp_path):
-    """Escribe alfredo.local.toml en ALFREDO_HOME (=tmp_path) para PII en tests."""
+    """Writes alfredo.local.toml in ALFREDO_HOME (=tmp_path) for PII in tests."""
     (tmp_path / "alfredo.local.toml").write_text(LOCAL_CONFIG_TOML)
     return tmp_path / "alfredo.local.toml"
 

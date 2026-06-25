@@ -27,7 +27,7 @@ def test_work_run_dispatches_pipeline(work_db, monkeypatch, capsys):
                                            "followups": 2, "followups_closed": 1})
     assert cli.main(["work", "run"]) == 0
     out = capsys.readouterr().out
-    assert "items_nuevos=1" in out and "seguimientos=2" in out and "cerrados=1" in out
+    assert "new_items=1" in out and "followups=2" in out and "closed=1" in out
 
 
 def test_work_run_broad_flag_threads_through(work_db, monkeypatch, capsys):
@@ -63,4 +63,4 @@ def test_work_run_prints_answered(work_db, monkeypatch, capsys):
         "candidates": 0, "items": 0, "new_by_kind": {}, "followups": 0, "followups_closed": 0,
         "answered_closed": 3, "notify": {"posted": 0, "done": 0, "dismissed": 0, "annotated": 0}})
     assert cli.main(["work", "run"]) == 0
-    assert "respondidos=3" in capsys.readouterr().out
+    assert "answered=3" in capsys.readouterr().out

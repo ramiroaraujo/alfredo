@@ -51,8 +51,8 @@ def test_run_wacli_retries_on_store_lock_then_succeeds():
 
     out = shell.run_wacli(["wacli", "messages", "list"], run=run, _sleep=slept.append)
     assert out == "ok"
-    assert n["i"] == 3            # falló 2 veces por lock, 3ra anduvo
-    assert len(slept) == 2        # esperó entre reintentos
+    assert n["i"] == 3            # failed twice on lock, 3rd succeeded
+    assert len(slept) == 2        # waited between retries
 
 
 def test_run_wacli_does_not_retry_other_errors():
@@ -60,11 +60,11 @@ def test_run_wacli_does_not_retry_other_errors():
 
     def run(args, **kw):
         calls.append(args)
-        raise shell.ShellError(args, 2, "boom no relacionado")
+        raise shell.ShellError(args, 2, "unrelated boom")
 
     with pytest.raises(shell.ShellError):
         shell.run_wacli(["wacli", "chats"], run=run, _sleep=lambda _s: None)
-    assert len(calls) == 1        # no reintenta errores que no son de lock
+    assert len(calls) == 1        # does not retry errors that are not lock errors
 
 
 def test_run_wacli_gives_up_after_attempts_and_raises_lock_error():

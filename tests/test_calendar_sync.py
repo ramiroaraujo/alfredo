@@ -6,7 +6,7 @@ def test_ensure_calendar_returns_existing():
     def run(args, **kw):
         if "calendarList" in args and "list" in args:
             return json.dumps({"items": [{"id": "cal_alfredo", "summary": "Alfredo"}]})
-        raise AssertionError("no debe crear si ya existe")
+        raise AssertionError("must not create if it already exists")
     assert calendar_sync.ensure_calendar(run=run) == "cal_alfredo"
 
 def test_ensure_calendar_creates_when_missing():
@@ -24,7 +24,7 @@ def test_ensure_calendar_creates_when_missing():
 def test_event_body_all_day_when_no_time():
     b = calendar_sync.event_body("Examen", "2026-06-25", None, None, "Naturales", 78)
     assert b["start"] == {"date": "2026-06-25"}
-    assert b["end"] == {"date": "2026-06-26"}      # end exclusivo (día siguiente)
+    assert b["end"] == {"date": "2026-06-26"}      # exclusive end (next day)
     assert "[alfredo:78]" in b["description"]
     assert b["summary"] == "Examen"
 
@@ -32,7 +32,7 @@ def test_event_body_timed_when_time_present():
     b = calendar_sync.event_body("Cumple", "2026-06-26", "13:30", "Altitude", "Sam", 85)
     assert b["start"]["dateTime"] == "2026-06-26T13:30:00"
     assert b["start"]["timeZone"] == "America/Argentina/Buenos_Aires"
-    assert b["end"]["dateTime"] == "2026-06-26T14:30:00"   # +1h por defecto
+    assert b["end"]["dateTime"] == "2026-06-26T14:30:00"   # +1h by default
     assert b["location"] == "Altitude"
 
 

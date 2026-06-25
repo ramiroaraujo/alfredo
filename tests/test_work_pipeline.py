@@ -58,7 +58,7 @@ def test_run_work_pipeline_isolates_deduper_failure(work_db, monkeypatch):
         return ('{"is_error": false, "result": "[{\\"ref\\": \\"D1:1718900100.000200\\", '
                 '\\"kind\\": \\"action\\", \\"title\\": \\"Review PR 42\\", \\"urgency\\": \\"high\\"}]"}')
 
-    # deduper revienta → cae a insertar los verdicts sin dedup, no crashea.
+    # deduper blows up → falls back to inserting the verdicts without dedup, does not crash.
     res = run_work_pipeline(conn, token="t", http=http, run=run,
                             now=datetime(2024, 6, 21, tzinfo=timezone.utc))
     assert res["items"] == 1

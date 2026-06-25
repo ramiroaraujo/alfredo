@@ -15,12 +15,12 @@ def test_build_prompt_injects_context():
     assert "2026-06-21" in prompt
     assert "M1" in prompt and "hola" in prompt
     assert "spam rifa" in prompt
-    assert "{{MESSAGES}}" not in prompt  # placeholders resueltos
+    assert "{{MESSAGES}}" not in prompt  # placeholders resolved
 
 
 def test_build_prompt_includes_message_date():
     prompt = classifier.build_prompt([_cand("M1", "hola")], today="2026-06-21", dismissed_hints=[])
-    assert "fecha: 2026-06-20" in prompt   # la fecha del mensaje (no la de hoy)
+    assert "fecha: 2026-06-20" in prompt   # the message date (not today's date)
 
 
 def test_build_prompt_injects_people_map(monkeypatch):
@@ -28,7 +28,7 @@ def test_build_prompt_injects_people_map(monkeypatch):
     monkeypatch.setattr(config, "people_map", lambda: "Contacto Uno = mamá de Chica Uno")
     prompt = classifier.build_prompt([_cand("M1", "hola")], today="2026-06-21", dismissed_hints=[])
     assert "Contacto Uno = mamá de Chica Uno" in prompt
-    assert "{{PEOPLE_MAP}}" not in prompt   # placeholder resuelto
+    assert "{{PEOPLE_MAP}}" not in prompt   # placeholder resolved
 
 
 def test_parse_result_strips_markdown_fences():
@@ -46,7 +46,7 @@ def test_classify_maps_verdicts_and_status():
         [_cand("MSG_A", "cuota"), _cand("MSG_B", "ja"), _cand("MSG_C", "?")],
         today="2026-06-21", run=run)
     by_ref = {v.source_ref: v for v in verdicts}
-    # noise se descarta → no aparece.
+    # noise is discarded → does not appear.
     assert set(by_ref) == {"MSG_A", "MSG_C"}
     assert by_ref["MSG_A"].kind == "action"
     assert by_ref["MSG_A"].status == "open"
@@ -75,7 +75,7 @@ def test_classify_raises_on_error_envelope():
 
 
 def test_classify_chunks_large_input():
-    # 120 candidatos con CHUNK_SIZE=50 → 3 llamadas a claude -p.
+    # 120 candidates with CHUNK_SIZE=50 → 3 calls to claude -p.
     cands = [_cand(f"M{i}", "x") for i in range(120)]
     calls = []
 
@@ -109,40 +109,40 @@ def test_classify_urgency_defaults_none():
 
 
 def test_classify_retries_transient_claude_failure():
-    # claude -p puede fallar transitoriamente (exit 1, blip); _classify_chunk reintenta.
+    # claude -p can fail transiently (exit 1, blip); _classify_chunk retries.
     from alfredo.shell import ShellError
     calls = {"n": 0}
     def run(args, **kw):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise ShellError(["claude"], 1, "")        # primer intento: fallo transitorio
+            raise ShellError(["claude"], 1, "")        # first attempt: transient failure
         return _envelope([{"ref": "M1", "kind": "action", "title": "Pagar"}])
     v = classifier.classify([_cand("M1", "pagar la cuota")], today="2026-06-23", run=run)
-    assert calls["n"] == 2                              # reintentó y tuvo éxito
+    assert calls["n"] == 2                              # retried and succeeded
     assert [x.source_ref for x in v] == ["M1"]
 
 
 def test_classify_skips_chunk_after_exhausting_retries():
-    # Tras agotar los reintentos, el chunk se saltea (no aborta la corrida).
+    # After exhausting retries, the chunk is skipped (does not abort the run).
     from alfredo.shell import ShellError
     calls = {"n": 0}
     def run(args, **kw):
         calls["n"] += 1
         raise ShellError(["claude"], 1, "")
     v = classifier.classify([_cand("M1", "hola")], today="2026-06-23", run=run)
-    assert v == []                                     # chunk salteado, sin crash
-    assert calls["n"] == 3                              # agotó los 3 intentos
+    assert v == []                                     # chunk skipped, no crash
+    assert calls["n"] == 3                              # exhausted all 3 attempts
 
 
 def test_classify_skips_chunk_on_empty_result():
-    # claude -p puede devolver un envelope ok con result vacío/no-JSON → saltear, no crashear.
+    # claude -p can return an ok envelope with empty/non-JSON result → skip, do not crash.
     calls = {"n": 0}
     def run(args, **kw):
         calls["n"] += 1
         return '{"is_error": false, "result": ""}'
     v = classifier.classify([_cand("M1", "x")], today="2026-06-21", run=run)
-    assert v == []                                     # salteado tras reintentos, sin crash
-    assert calls["n"] == 3                              # reintentó el parse vacío
+    assert v == []                                     # skipped after retries, no crash
+    assert calls["n"] == 3                              # retried the empty parse
 
 
 def _model_capturing_run(seen):

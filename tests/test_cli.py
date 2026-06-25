@@ -38,7 +38,7 @@ def test_run_pipeline_enriches_media_before_classify(tmp_db, monkeypatch):
 
     cli.run_pipeline(conn, run=run, notify=False,
                      now=datetime(2026, 6, 21, tzinfo=timezone.utc))
-    # El classifier vio el texto enriquecido por visión, no el '[adjunto: ...]' pelado.
+    # The classifier saw the vision-enriched text, not the bare '[adjunto: ...]'.
     assert any("Altitude" in t for t in seen["texts"])
 
 
@@ -69,7 +69,7 @@ def test_run_pipeline_end_to_end(tmp_db):
     res = cli.run_pipeline(conn, run=run,
                            now=datetime(2026, 6, 21, tzinfo=timezone.utc))
     assert res["items"] >= 1
-    # La acción clasificada se pusheó a Reminders.
+    # The classified action was pushed to Reminders.
     assert res["reminders"]["pushed"] >= 1
     assert conn.execute(
         "SELECT count(*) FROM items WHERE reminder_synced_at IS NOT NULL"
@@ -80,7 +80,7 @@ def test_main_seed_then_channels_filters_by_tier(tmp_db, local_config, capsys):
     assert cli.main(["seed", "--no-run"]) == 0
     cli.main(["channels", "--tier", "core"])
     out = capsys.readouterr().out
-    # El filtro --tier core debe mostrar canales core y NO los candidate.
+    # The --tier core filter must show core channels and NOT the candidate ones.
     assert "Grupo Core Uno" in out
     assert "Grupo Candidato" not in out
 
@@ -131,7 +131,7 @@ def test_run_pipeline_isolates_reminders_failure(tmp_db, monkeypatch):
             return load_fixture("classifier_result.json")
         return "{}"
 
-    # reminders_sync revienta pero el pipeline NO debe propagar: sigue y devuelve el default.
+    # reminders_sync blows up but the pipeline must NOT propagate: it continues and returns the default.
     res = cli.run_pipeline(conn, run=run, now=datetime(2026, 6, 21, tzinfo=timezone.utc))
     assert res["reminders"] == {"pushed": 0, "done": 0, "dismissed": 0}
 
@@ -164,7 +164,7 @@ def test_run_pipeline_isolates_deduper_failure(tmp_db, monkeypatch):
             return ""
         return "{}"
 
-    # deduper revienta → cae a insertar los verdicts sin dedup, no crashea.
+    # deduper blows up → falls back to inserting the verdicts without dedup, does not crash.
     res = cli.run_pipeline(conn, run=run, now=datetime(2026, 6, 21, tzinfo=timezone.utc))
     assert res["items"] >= 1
 
@@ -176,7 +176,7 @@ def test_main_dedupe_runs(tmp_db, monkeypatch, capsys):
     monkeypatch.setattr(cli.reminders_sync, "sync",
                         lambda c, **k: {"pushed": 0, "done": 0, "dismissed": 0})
     assert cli.main(["dedupe"]) == 0
-    assert "mergeados=2" in capsys.readouterr().out
+    assert "merged=2" in capsys.readouterr().out
 
 
 def test_main_backfill_refs_runs(tmp_db, monkeypatch, capsys):
@@ -186,7 +186,7 @@ def test_main_backfill_refs_runs(tmp_db, monkeypatch, capsys):
                         lambda c, **k: {"source_ts_filled": 2, "resynced": 3})
     assert cli.main(["backfill-refs"]) == 0
     out = capsys.readouterr().out
-    assert "source_ts_backfilleados=2" in out and "re-sincronizados=3" in out
+    assert "source_ts_filled=2" in out and "resynced=3" in out
 
 
 def test_run_pipeline_syncs_calendar_for_event(tmp_db, monkeypatch):

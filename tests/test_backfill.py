@@ -19,7 +19,7 @@ def _pushed_item_without_ts(conn):
             ts="2026-06-01T01:03:41Z", text="t")],
         [Verdict(source_ref="MID1", kind="action", status="open", title="T", confidence=0.9)])
     iid = conn.execute("SELECT id FROM items WHERE source_ref='MID1'").fetchone()[0]
-    # simular item viejo: ya pusheado con reminder vivo pero SIN source_ts
+    # simulate an old item: already pushed with a live reminder but WITHOUT source_ts
     conn.execute("UPDATE items SET source_ts=NULL, reminder_synced_at=datetime('now'), "
                  "reminder_id='E1' WHERE id=?", (iid,))
     conn.commit()
@@ -44,9 +44,9 @@ def test_backfill_refs_fills_ts_and_resyncs(tmp_db):
     assert res["source_ts_filled"] == 1
     assert res["resynced"] >= 1
     assert conn.execute("SELECT source_ts FROM items WHERE id=?", (iid,)).fetchone()[0] == "2026-06-01T01:03:41Z"
-    assert any("messages" in c and "show" in c for c in calls)      # consultó wacli
-    assert any("delete" in c and "E1" in c for c in calls)          # borró el reminder viejo
-    assert any("add" in c for c in calls)                           # recreó
+    assert any("messages" in c and "show" in c for c in calls)      # queried wacli
+    assert any("delete" in c and "E1" in c for c in calls)          # deleted the old reminder
+    assert any("add" in c for c in calls)                           # recreated it
 
 
 def test_backfill_refs_isolates_wacli_failure(tmp_db):
@@ -62,6 +62,6 @@ def test_backfill_refs_isolates_wacli_failure(tmp_db):
                                 "notes": f"[alfredo:{iid}]", "title": "T"}])
         return ""
     res = backfill.backfill_refs(conn, run=run)
-    assert res["source_ts_filled"] == 0                              # wacli no dio ts
+    assert res["source_ts_filled"] == 0                              # wacli gave no ts
     assert conn.execute("SELECT source_ts FROM items WHERE id=?", (iid,)).fetchone()[0] is None
-    assert res["resynced"] >= 1                                      # igual re-sincroniza, no crashea
+    assert res["resynced"] >= 1                                      # still re-syncs, does not crash

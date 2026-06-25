@@ -44,7 +44,7 @@ def test_apply_verdicts_dedups_by_source_ref(tmp_db):
     cands = [_cand("M1", "2026-06-20T10:00:00Z")]
     v = [Verdict(source_ref="M1", kind="action", status="open", title="T", confidence=0.9)]
     store.apply_verdicts(conn, cands, v)
-    res2 = store.apply_verdicts(conn, cands, v)  # idempotente
+    res2 = store.apply_verdicts(conn, cands, v)  # idempotent
     assert res2["inserted"] == 0 and res2["skipped"] == 1
     assert conn.execute("SELECT count(*) FROM items").fetchone()[0] == 1
 
@@ -114,8 +114,8 @@ def test_update_item_fields_triggers_resync(tmp_db):
         "SELECT title, urgency, reminder_id, reminder_synced_at FROM items WHERE id=?",
         (iid,)).fetchone()
     assert row["title"] == "T2" and row["urgency"] == "high"
-    assert row["reminder_id"] == "EXT-1"          # se conserva
-    assert row["reminder_synced_at"] is None        # re-sync disparado
+    assert row["reminder_id"] == "EXT-1"          # preserved
+    assert row["reminder_synced_at"] is None        # re-sync triggered
 
 
 def test_mark_merged_sets_status_and_decision(tmp_db):
@@ -153,7 +153,7 @@ def test_apply_verdicts_skips_own_message(tmp_db):
     cands = [Candidate.from_text(channel_kind="whatsapp", channel_ext_id="x@g.us",
         channel_name="X", source_ref="MINE", sender=SELF_SENDER,
         ts="2026-06-20T10:00:00Z", text="hoy te paso")]
-    # un verdict (mal comportado) que referencia el mensaje propio de Ramiro
+    # a (misbehaved) verdict that references Ramiro's own message
     store.apply_verdicts(conn, cands,
         [Verdict(source_ref="MINE", kind="action", status="open", title="T", confidence=0.9)])
     assert conn.execute("SELECT count(*) FROM items WHERE source_ref='MINE'").fetchone()[0] == 0

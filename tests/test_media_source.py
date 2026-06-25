@@ -33,9 +33,9 @@ def test_describe_media_downloads_then_reads_with_claude():
 
     cl_args, cl_kw = calls[1]
     assert "-p" in cl_args
-    assert any("/store/inv.pdf" in a for a in cl_args)      # el path va en el prompt
+    assert any("/store/inv.pdf" in a for a in cl_args)      # the path goes in the prompt
     assert "Read" in cl_args                                 # --allowedTools Read
-    assert cl_kw.get("strip_anthropic_key") is True          # usa suscripción, no API key
+    assert cl_kw.get("strip_anthropic_key") is True          # uses subscription, not API key
 
 
 def test_describe_media_returns_none_when_download_fails():
@@ -46,17 +46,17 @@ def test_describe_media_returns_none_when_download_fails():
         return json.dumps({"success": False, "data": None, "error": "not found"})
 
     assert media.describe_media("g@g.us", "DOC", run=run) is None
-    assert len(calls) == 1   # no llama a claude si la descarga falló
+    assert len(calls) == 1   # does not call claude if the download failed
 
 
 def test_describe_media_returns_none_when_download_raises():
-    # Media viejo expirado (HTTP 410): wacli sale con error → no debe abortar, se saltea.
+    # Old expired media (HTTP 410): wacli exits with an error → must not abort, it is skipped.
     from alfredo.shell import ShellError
 
     def run(args, **kw):
         if "download" in args:
             raise ShellError(args, 1, '{"success":false,"error":"download failed with status code 410"}')
-        raise AssertionError("no debe llamar a claude si la descarga falló")
+        raise AssertionError("must not call claude if the download failed")
 
     assert media.describe_media("g@g.us", "DOC", run=run) is None
 
@@ -71,7 +71,7 @@ def test_describe_media_returns_none_on_claude_error():
 
 
 def test_describe_media_returns_none_when_nothing_useful():
-    # La visión responde 'NADA' para fotos sociales → se descarta.
+    # Vision responds 'NADA' for social photos → discarded.
     def run(args, **kw):
         if "download" in args:
             return json.dumps({"success": True, "data": {"path": "/x.jpg"}})
@@ -93,7 +93,7 @@ def test_enrich_replaces_media_text_with_description():
     out = media.enrich([cand], run=run)
     assert len(out) == 1
     assert "Altitude" in out[0].text
-    assert "[adjunto: inv.pdf]" in out[0].text   # conserva el marcador para trazabilidad
+    assert "[adjunto: inv.pdf]" in out[0].text   # keeps the marker for traceability
     assert out[0].excerpt == out[0].text[:280]
 
 
@@ -116,7 +116,7 @@ def test_enrich_passes_text_candidates_through_untouched():
     )
 
     def run(args, **kw):
-        raise AssertionError("no debe tocar candidatos de texto")
+        raise AssertionError("must not touch text candidates")
 
     out = media.enrich([txt], run=run)
     assert out == [txt]

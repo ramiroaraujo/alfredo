@@ -27,7 +27,7 @@ def _v(ref, title, kind="action", urgency="none"):
 
 
 def _run_groups(groups):
-    """Fake de claude -p: devuelve los grupos dados envueltos como el classifier."""
+    """Fake claude -p: returns the given groups wrapped like the classifier does."""
     def run(args, **kw):
         return json.dumps({"is_error": False, "result": json.dumps(groups)})
     return run
@@ -76,7 +76,7 @@ def test_resolve_merges_new_thread_into_one(tmp_db):
     assert len(res.new_items) == 1
     assert res.new_items[0].title == "Anotarse al kiosco 7mo"
     assert res.new_items[0].urgency == "high"
-    assert res.new_items[0].source_ref == "M0"   # ref del representativo
+    assert res.new_items[0].source_ref == "M0"   # ref of the representative
     assert res.updates == []
 
 
@@ -101,7 +101,7 @@ def test_resolve_keeps_highest_urgency_when_llm_omits(tmp_db):
     cands = [_cand("M0"), _cand("M1")]
     verdicts = [_v("M0", "Pagar cuota", urgency="high"),
                 _v("M1", "Pagá la cuota", urgency="none")]
-    # el LLM fusiona pero NO devuelve urgency
+    # the LLM merges but does NOT return urgency
     run = _run_groups([{"members": ["N0", "N1"], "title": "Pagar la cuota"}])
     res = deduper.resolve(conn, cands, verdicts, run=run)
     assert len(res.new_items) == 1
@@ -114,7 +114,7 @@ def test_dedupe_existing_keeps_highest_urgency_when_llm_omits(tmp_db):
                             ("M3", "Faltan votos", "low")]:
         store.apply_verdicts(conn, [_cand(ref)], [_v(ref, title, urgency=urg)])
     ids = [r["id"] for r in conn.execute("SELECT id FROM items ORDER BY id").fetchall()]
-    # el LLM fusiona los 3 pero NO devuelve urgency
+    # the LLM merges all 3 but does NOT return urgency
     run = _run_groups([{"members": [f"I{ids[0]}", f"I{ids[1]}", f"I{ids[2]}"],
                         "title": "Votar regalo"}])
     deduper.dedupe_existing(conn, run=run)
@@ -135,11 +135,11 @@ def test_resolve_multi_existing_updates_first_only(tmp_db):
     run = _run_groups([{"members": ["N0", f"I{e1}", f"I{e2}"],
                         "title": "Votar regalo Osos", "urgency": "high"}])
     res = deduper.resolve(conn, cands, verdicts, run=run)
-    # conservador: solo se actualiza el primer existente; el nuevo se pliega
+    # conservative: only the first existing item is updated; the new one is folded in
     assert len(res.updates) == 1
     assert res.updates[0].item_id == e1
     assert res.new_items == []
-    # el segundo existente queda intacto (dup residual, lo limpia `alfredo dedupe`)
+    # the second existing item stays untouched (residual dup, cleaned up by `alfredo dedupe`)
     e2_row = conn.execute("SELECT status, title FROM items WHERE id=?", (e2,)).fetchone()
     assert e2_row["status"] == "open"
     assert e2_row["title"] == "Un voto por familia"
@@ -154,7 +154,7 @@ def test_resolve_conservative_keeps_distinct(tmp_db):
     assert res.updates == []
 
 
-def test_resolve_passthrough_non_accion(tmp_db):
+def test_resolve_passthrough_non_action(tmp_db):
     conn = _setup(tmp_db)
     cands = [_cand("M1"), _cand("M2")]
     verdicts = [_v("M1", "Acto escolar", kind="notice"),
@@ -165,7 +165,7 @@ def test_resolve_passthrough_non_accion(tmp_db):
         return "{}"
     res = deduper.resolve(conn, cands, verdicts, run=run)
     assert len(res.new_items) == 2
-    assert calls == []   # sin acciones → no se llama al LLM
+    assert calls == []   # no actions → the LLM is not called
 
 
 def test_dedupe_existing_merges_cluster(tmp_db):
@@ -199,7 +199,7 @@ def test_dedupe_existing_collapses_duplicate_events(tmp_db, monkeypatch):
     conn = _setup(tmp_db)
     ch = db.get_channel_by_ext(conn, "x@g.us")
     cid = ch["id"]
-    # Dos items de evento abiertos en el mismo canal: mismo cumple, fechas distintas
+    # Two open event items in the same channel: same birthday, different dates
     conn.execute(
         "INSERT INTO items (channel_id, kind, status, title, due_date, source_ref, is_event) "
         "VALUES (?, 'notice', 'open', 'Cumple de Sam', '2026-07-01', 'E1', 1)",
