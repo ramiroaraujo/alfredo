@@ -1,4 +1,4 @@
-"""Alfredo CLI: run | seed | channels | items | item | dedupe | backfill-refs."""
+"""Alfredo CLI: run | seed | channels | items | item | dedupe | backfill-refs | backfill-audio."""
 from __future__ import annotations
 
 import argparse
@@ -158,6 +158,26 @@ def _cmd_backfill_refs(args) -> int:
     return 0
 
 
+def _cmd_backfill_audio(args) -> int:
+    conn = db.connect()
+    db.init_db(conn)
+    try:
+        res = backfill.backfill_audio(conn, days=args.days)
+    except Exception as e:
+        print(f"backfill-audio failed: {e}", file=sys.stderr)
+        return 1
+    try:
+        reminders_sync.sync(conn)
+    except Exception as e:
+        print(f"reminders_sync failed: {e}", file=sys.stderr)
+    try:
+        calendar_sync.sync(conn)
+    except Exception as e:
+        print(f"calendar_sync failed: {e}", file=sys.stderr)
+    print(f"audios={res['audios']} items={res['items']}")
+    return 0
+
+
 def _cmd_work_run(args) -> int:
     from alfredo.work.context import work_conn
     conn = work_conn()
@@ -228,6 +248,11 @@ def main(argv=None) -> int:
     pbr = sub.add_parser("backfill-refs",
                          help="one-time backfill of refs (WhatsApp time / email link)")
     pbr.set_defaults(func=_cmd_backfill_refs)
+
+    pba = sub.add_parser("backfill-audio",
+                         help="transcribe WhatsApp voice notes from the last N days")
+    pba.add_argument("--days", type=int, default=7)
+    pba.set_defaults(func=_cmd_backfill_audio)
 
     pw = sub.add_parser("work", help="work track (Slack/Willow-Gmail/ClickUp)")
     wsub = pw.add_subparsers(dest="work_cmd", required=True)

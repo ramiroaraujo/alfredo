@@ -189,6 +189,15 @@ def test_main_backfill_refs_runs(tmp_db, monkeypatch, capsys):
     assert "source_ts_filled=2" in out and "resynced=3" in out
 
 
+def test_backfill_audio_command(tmp_db, monkeypatch):
+    from alfredo import cli, backfill
+    monkeypatch.setattr(backfill, "backfill_audio",
+                        lambda conn, **kw: {"audios": 2, "items": 1})
+    monkeypatch.setattr(cli.reminders_sync, "sync", lambda conn, **kw: {})
+    monkeypatch.setattr(cli.calendar_sync, "sync", lambda conn, **kw: {})
+    assert cli.main(["backfill-audio", "--days", "14"]) == 0
+
+
 def test_run_pipeline_syncs_calendar_for_event(tmp_db, monkeypatch):
     conn = db.connect(); db.init_db(conn)
     db.upsert_channel(conn, kind="whatsapp", ext_id="g@g.us", name="5to A", tier="watch")

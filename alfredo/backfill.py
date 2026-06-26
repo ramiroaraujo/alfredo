@@ -1,10 +1,14 @@
 """One-time backfill of traceable references (WhatsApp time / email link) in reminders."""
 from __future__ import annotations
 
-from alfredo import reminders_sync, store
+from datetime import datetime, timedelta, timezone
+
+from alfredo import classifier, deduper, reminders_sync, store
 from alfredo.shell import run_cmd
-from alfredo.sources import whatsapp
+from alfredo.sources import media, whatsapp
+from alfredo.sources import transcribe as _transcribe
 from alfredo.sources.base import Runner
+from alfredo import db
 
 
 def backfill_refs(conn, *, run: Runner = run_cmd) -> dict:
@@ -38,3 +42,37 @@ def backfill_refs(conn, *, run: Runner = run_cmd) -> dict:
     # Pass 2: re-push (deletes the old reminder + recreates it with enriched notes).
     reminders_sync.sync(conn, run=run)
     return {"source_ts_filled": filled, "resynced": resynced}
+
+
+def backfill_audio(conn, *, days: int = 7, run: Runner = run_cmd, now=None,
+                   transcribe_fn=_transcribe.transcribe) -> dict:
+    """Re-process WhatsApp voice notes from the last `days` days that earlier runs
+    skipped: collect → transcribe → classify → dedup → store. Does NOT advance
+    watermarks (so a normal run is unaffected) and does NOT sync (the caller does)."""
+    now = now or datetime.now(timezone.utc)
+    floor = (now - timedelta(days=days)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    today = now.astimezone(timezone.utc).strftime("%Y-%m-%d")
+
+    cands = []
+    for ch in db.channels_by_tier(conn, ["core", "watch"]):
+        if ch["kind"] != "whatsapp":
+            continue
+        for c in whatsapp.collect_whatsapp(ch["ext_id"], ch["name"], after=floor, run=run):
+            if c.media_type == "audio":
+                cands.append(c)
+    if not cands:
+        return {"audios": 0, "items": 0}
+
+    enriched = media.enrich(cands, run=run, transcribe_fn=transcribe_fn)
+    hints = store.recent_dismissed_titles(conn)
+    verdicts = classifier.classify(enriched, today=today, dismissed_hints=hints, run=run)
+    try:
+        result = deduper.resolve(conn, enriched, verdicts, run=run)
+    except Exception:
+        result = deduper.ResolveResult(new_items=verdicts, updates=[])
+    res = store.apply_verdicts(conn, enriched, result.new_items)
+    for u in result.updates:
+        store.update_item_fields(conn, u.item_id, title=u.title, detail=u.detail,
+                                 due_date=u.due_date, due_time=u.due_time, urgency=u.urgency)
+        store.clear_calendar_synced(conn, u.item_id)
+    return {"audios": len(cands), "items": res["inserted"]}
