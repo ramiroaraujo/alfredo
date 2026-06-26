@@ -3,6 +3,7 @@ name = "alfredo"
 version = "0.1.0"
 description = "Mayordomo familiar: destila WhatsApp + Gmail en una task list"
 requires-python = ">=3.12"
+dependencies = ["mlx-whisper"]
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -14,3 +15,8 @@ include = ["alfredo*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]

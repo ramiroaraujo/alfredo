@@ -20,6 +20,10 @@ CLASSIFIER_MODEL = "claude-sonnet-4-6"
 # Vision (reading attachments: PDFs/images) — needs a multimodal model.
 VISION_MODEL = "claude-sonnet-4-6"
 
+# Speech-to-text (WhatsApp voice notes) — local mlx-whisper, no API key.
+WHISPER_MODEL = os.environ.get("ALFREDO_WHISPER_MODEL", "mlx-community/whisper-large-v3-turbo")
+TRANSCRIBE_LANG = os.environ.get("ALFREDO_TRANSCRIBE_LANG", "es")
+
 # Initial seed: sweep the last month.
 SEED_DAYS = 30
 

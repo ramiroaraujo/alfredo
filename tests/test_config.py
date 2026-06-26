@@ -77,3 +77,24 @@ def test_work_model_env_override(monkeypatch):
     finally:
         monkeypatch.delenv("ALFREDO_WORK_MODEL", raising=False)
         importlib.reload(config)  # restore defaults for the rest of the suite
+
+
+def test_whisper_defaults():
+    from alfredo import config
+    assert config.WHISPER_MODEL == "mlx-community/whisper-large-v3-turbo"
+    assert config.TRANSCRIBE_LANG == "es"
+
+
+def test_whisper_env_override(monkeypatch):
+    import importlib
+    from alfredo import config
+    monkeypatch.setenv("ALFREDO_WHISPER_MODEL", "mlx-community/whisper-tiny")
+    monkeypatch.setenv("ALFREDO_TRANSCRIBE_LANG", "en")
+    importlib.reload(config)
+    try:
+        assert config.WHISPER_MODEL == "mlx-community/whisper-tiny"
+        assert config.TRANSCRIBE_LANG == "en"
+    finally:
+        monkeypatch.delenv("ALFREDO_WHISPER_MODEL", raising=False)
+        monkeypatch.delenv("ALFREDO_TRANSCRIBE_LANG", raising=False)
+        importlib.reload(config)
