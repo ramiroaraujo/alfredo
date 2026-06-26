@@ -7,6 +7,7 @@ classifier) to extract their content as text. Anything that adds nothing is disc
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 from alfredo import config
@@ -60,7 +61,7 @@ def describe_media(chat: str, msg_id: str, *, run: Runner = run_cmd,
 
 
 def transcribe_audio(chat: str, msg_id: str, *, run: Runner = run_cmd,
-                     transcribe_fn=transcribe.transcribe) -> str | None:
+                     transcribe_fn: Callable[[str], str | None] = transcribe.transcribe) -> str | None:
     """Downloads a voice note and transcribes it locally. Returns the transcript,
     or None if the download fails or there's nothing useful to transcribe."""
     try:
@@ -77,7 +78,7 @@ def transcribe_audio(chat: str, msg_id: str, *, run: Runner = run_cmd,
 
 
 def enrich(cands: list[Candidate], *, run: Runner = run_cmd,
-           model: str | None = None, transcribe_fn=transcribe.transcribe) -> list[Candidate]:
+           model: str | None = None, transcribe_fn: Callable[[str], str | None] = transcribe.transcribe) -> list[Candidate]:
     """Replaces the text of media candidates with their enriched content: vision for
     images/documents (parallel), transcription for audio (sequential, in-process model).
     Text candidates pass through intact; media without useful content is discarded.

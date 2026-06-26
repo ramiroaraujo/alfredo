@@ -44,7 +44,7 @@ _MAX_PAGES = 100   # safety cap: limit * _MAX_PAGES messages per channel/run
 
 def _candidate_from_msg(m: dict, ext_id: str, name: str, is_dm: bool) -> Candidate | None:
     """Converts a raw wacli message into a Candidate, or None if discarded
-    (revoked, own message in a group, non-visual media, or empty text)."""
+    (revoked, own message in a group, non-enrichable media, or empty text)."""
     if m.get("Revoked"):
         return None
     from_me = m.get("FromMe")

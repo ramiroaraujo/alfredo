@@ -25,3 +25,8 @@ def test_transcribe_none_when_backend_raises():
     def boom(_p):
         raise RuntimeError("model load failed")
     assert transcribe.transcribe("/tmp/x.ogg", backend=boom) is None
+
+
+def test_transcribe_keeps_exact_min_length():
+    # _MIN_CHARS == 4: a 4-char transcript is kept (gate is >=, not >).
+    assert transcribe.transcribe("/tmp/x.ogg", backend=lambda p: "hola") == "hola"

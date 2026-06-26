@@ -1,6 +1,8 @@
 """One-time backfill of traceable references (WhatsApp time / email link) in reminders."""
 from __future__ import annotations
 
+import sys
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from alfredo import classifier, deduper, reminders_sync, store
@@ -45,7 +47,7 @@ def backfill_refs(conn, *, run: Runner = run_cmd) -> dict:
 
 
 def backfill_audio(conn, *, days: int = 7, run: Runner = run_cmd, now=None,
-                   transcribe_fn=_transcribe.transcribe) -> dict:
+                   transcribe_fn: Callable[[str], str | None] = _transcribe.transcribe) -> dict:
     """Re-process WhatsApp voice notes from the last `days` days that earlier runs
     skipped: collect → transcribe → classify → dedup → store. Does NOT advance
     watermarks (so a normal run is unaffected) and does NOT sync (the caller does)."""
@@ -68,7 +70,9 @@ def backfill_audio(conn, *, days: int = 7, run: Runner = run_cmd, now=None,
     verdicts = classifier.classify(enriched, today=today, dismissed_hints=hints, run=run)
     try:
         result = deduper.resolve(conn, enriched, verdicts, run=run)
-    except Exception:
+    except Exception as e:
+        # Fallback: inserts without dedup rather than failing the whole backfill.
+        print(f"deduper failed, inserting without dedup: {e}", file=sys.stderr)
         result = deduper.ResolveResult(new_items=verdicts, updates=[])
     res = store.apply_verdicts(conn, enriched, result.new_items)
     for u in result.updates:
