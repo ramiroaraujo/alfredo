@@ -135,7 +135,8 @@ def test_collect_whatsapp_keeps_caption_less_image_for_enrichment():
 
 
 def test_collect_whatsapp_skips_non_visual_media():
-    # audio/video/sticker have no vision value → they are skipped in the collector.
+    # video/sticker have no enrichment path → they are skipped in the collector.
+    # audio is now accepted and emitted as a candidate for transcription.
     msgs = {"data": {"messages": [
         {"MsgID": "AUD", "FromMe": False, "SenderName": "Anita",
          "Timestamp": "2026-06-23T01:17:37Z",
@@ -150,7 +151,10 @@ def test_collect_whatsapp_skips_non_visual_media():
     def run(args, **kw):
         return json.dumps(msgs)
 
-    assert whatsapp.collect_whatsapp("g@g.us", "X", after=None, run=run) == []
+    cands = whatsapp.collect_whatsapp("g@g.us", "X", after=None, run=run)
+    assert len(cands) == 1
+    assert cands[0].source_ref == "AUD"
+    assert cands[0].media_type == "audio"
 
 
 def test_collect_whatsapp_skips_empty_text_placeholder():
@@ -253,3 +257,27 @@ def test_collect_group_skips_from_me():
 
     cands = whatsapp.collect_whatsapp("333@g.us", "Grupo", after=None, run=run)
     assert {c.source_ref for c in cands} == {"A"}   # FromMe B excluded in a group
+
+
+def test_candidate_from_audio_message():
+    msg = {
+        "MsgID": "AUD1", "MediaType": "audio", "Timestamp": "2026-06-25T10:00:00Z",
+        "SenderName": "Vecina", "MediaCaption": "[audio]", "Filename": "",
+    }
+    c = whatsapp._candidate_from_msg(msg, "g@g.us", "Grupo", is_dm=False)
+    assert c is not None
+    assert c.media_type == "audio"
+    assert c.source_ref == "AUD1"
+    assert c.text == ""          # no caption/filename → transcript fills it later
+
+
+def test_candidate_from_video_still_dropped():
+    msg = {"MsgID": "VID1", "MediaType": "video", "Timestamp": "2026-06-25T10:00:00Z",
+           "SenderName": "X"}
+    assert whatsapp._candidate_from_msg(msg, "g@g.us", "Grupo", is_dm=False) is None
+
+
+def test_candidate_from_sticker_still_dropped():
+    msg = {"MsgID": "ST1", "MediaType": "sticker", "Timestamp": "2026-06-25T10:00:00Z",
+           "SenderName": "X"}
+    assert whatsapp._candidate_from_msg(msg, "g@g.us", "Grupo", is_dm=False) is None

@@ -12,9 +12,11 @@ from alfredo.sources.base import Candidate, Runner, SELF_SENDER
 # (e.g. voice notes). They're not content → ignored so we don't generate junk items.
 _MEDIA_PLACEHOLDERS = {"[audio]", "[image]", "[video]", "[sticker]", "[gif]", "[document]"}
 
-# Attachments worth reading with vision. audio (transcription), video and sticker
-# are left out (no vision value / other problem).
+# Attachments enriched with vision (read as text).
 _ENRICHABLE_MEDIA = {"document", "image"}
+# Voice notes — enriched via transcription instead of vision (wacli MediaType "audio").
+_AUDIO_MEDIA = {"audio"}
+# video and sticker are still dropped (no enrichment path).
 
 # wacli renders this when a non-media message has no useful text (reactions,
 # empty replies, unsupported types). It's not content → skipped.
@@ -50,10 +52,11 @@ def _candidate_from_msg(m: dict, ext_id: str, name: str, is_dm: bool) -> Candida
         return None   # in groups we ignore our own; in DMs we use it as ack context
     media_type = m.get("MediaType")
     if media_type:
-        if media_type not in _ENRICHABLE_MEDIA:
-            return None   # audio/video/sticker: no vision value
-        # Attachment to enrich: initial text '[adjunto: name] caption' (may end up
-        # empty); the enrichment step completes it with vision.
+        if media_type not in _ENRICHABLE_MEDIA and media_type not in _AUDIO_MEDIA:
+            return None   # video/sticker: no enrichment path
+        # Attachment to enrich: vision (image/document) or transcription (audio).
+        # Initial text is '[adjunto: name] caption' (often empty for voice notes);
+        # the enrichment step completes it.
         text = _media_text(m)
     else:
         media_type = None
