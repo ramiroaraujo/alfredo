@@ -137,3 +137,81 @@ def test_enrich_preserves_order_of_mixed_candidates():
     out = media.enrich([txt, doc], run=run)
     assert [c.source_ref for c in out] == ["T", "DOC"]
     assert "26/6" in out[1].text
+
+
+# ---------- transcribe_audio ----------
+
+def test_transcribe_audio_downloads_then_transcribes():
+    calls = []
+
+    def run(args, **kw):
+        calls.append(args)
+        if "media" in args and "download" in args:
+            return json.dumps({"success": True, "data": {"path": "/store/voice.ogg"}})
+        raise AssertionError("transcribe_audio must not call claude")
+
+    seen = []
+    out = media.transcribe_audio("g@g.us", "AUD1", run=run,
+                                 transcribe_fn=lambda p: seen.append(p) or "traé la mochila")
+    assert out == "traé la mochila"
+    assert seen == ["/store/voice.ogg"]          # the downloaded path was transcribed
+    dl_args = calls[0]
+    assert "--chat" in dl_args and "g@g.us" in dl_args
+    assert "--id" in dl_args and "AUD1" in dl_args
+
+
+def test_transcribe_audio_none_when_download_fails():
+    def run(args, **kw):
+        return json.dumps({"success": False, "data": None})
+    assert media.transcribe_audio("g@g.us", "AUD1", run=run,
+                                  transcribe_fn=lambda p: "x") is None
+
+
+def test_transcribe_audio_none_when_download_raises():
+    from alfredo.shell import ShellError
+
+    def run(args, **kw):
+        raise ShellError(args, 1, '{"error":"download failed with status code 410"}')
+    assert media.transcribe_audio("g@g.us", "AUD1", run=run,
+                                  transcribe_fn=lambda p: "x") is None
+
+
+# ---------- enrich routing ----------
+
+def test_enrich_transcribes_audio_candidate():
+    aud = _media_cand(ref="AUD1", media_type="audio", text="")
+
+    def run(args, **kw):
+        if "download" in args:
+            return json.dumps({"success": True, "data": {"path": "/v.ogg"}})
+        raise AssertionError("audio must not go through vision/claude")
+
+    out = media.enrich([aud], run=run, transcribe_fn=lambda p: "buscar a las 15hs")
+    assert len(out) == 1
+    assert out[0].text == "buscar a las 15hs"
+    assert out[0].excerpt == out[0].text[:280]
+
+
+def test_enrich_drops_audio_with_no_transcript():
+    aud = _media_cand(ref="AUD1", media_type="audio", text="")
+
+    def run(args, **kw):
+        return json.dumps({"success": True, "data": {"path": "/v.ogg"}})
+
+    assert media.enrich([aud], run=run, transcribe_fn=lambda p: None) == []
+
+
+def test_enrich_routes_audio_and_image_independently():
+    aud = _media_cand(ref="AUD1", media_type="audio", text="")
+    img = _media_cand(ref="IMG1", media_type="image", text="")
+
+    def run(args, **kw):
+        if "download" in args:
+            return json.dumps({"success": True, "data": {"path": "/f"}})
+        # claude vision call (image only)
+        return json.dumps({"is_error": False, "result": "flyer del evento 30/6"})
+
+    out = media.enrich([aud, img], run=run, transcribe_fn=lambda p: "nota de voz")
+    assert [c.source_ref for c in out] == ["AUD1", "IMG1"]   # order preserved
+    assert out[0].text == "nota de voz"
+    assert "30/6" in out[1].text

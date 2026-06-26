@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from alfredo import config
 from alfredo.shell import ShellError, run_cmd, run_wacli
+from alfredo.sources import transcribe
 from alfredo.sources.base import Candidate, Runner
 
 _VISION_TIMEOUT = 180        # seconds per attachment
@@ -58,21 +59,49 @@ def describe_media(chat: str, msg_id: str, *, run: Runner = run_cmd,
     return result
 
 
+def transcribe_audio(chat: str, msg_id: str, *, run: Runner = run_cmd,
+                     transcribe_fn=transcribe.transcribe) -> str | None:
+    """Downloads a voice note and transcribes it locally. Returns the transcript,
+    or None if the download fails or there's nothing useful to transcribe."""
+    try:
+        dl = json.loads(run_wacli([config.WACLI_BIN, "media", "download",
+                                   "--chat", chat, "--id", msg_id, "--json"], run=run))
+    except (ShellError, ValueError):
+        return None   # expired media (HTTP 410) / not downloadable → skip
+    if not dl.get("success"):
+        return None
+    path = (dl.get("data") or {}).get("path")
+    if not path:
+        return None
+    return transcribe_fn(path)
+
+
 def enrich(cands: list[Candidate], *, run: Runner = run_cmd,
-           model: str | None = None) -> list[Candidate]:
-    """Replaces the text of media candidates with their vision description.
-    Text candidates pass through intact; media candidates without useful content are discarded.
+           model: str | None = None, transcribe_fn=transcribe.transcribe) -> list[Candidate]:
+    """Replaces the text of media candidates with their enriched content: vision for
+    images/documents (parallel), transcription for audio (sequential, in-process model).
+    Text candidates pass through intact; media without useful content is discarded.
     Preserves order."""
-    media_idx = [i for i, c in enumerate(cands) if c.media_type]
-    if not media_idx:
+    vision_idx = [i for i, c in enumerate(cands)
+                  if c.media_type and c.media_type != "audio"]
+    audio_idx = [i for i, c in enumerate(cands) if c.media_type == "audio"]
+    if not vision_idx and not audio_idx:
         return list(cands)
 
-    def describe(i: int):
-        c = cands[i]
-        return describe_media(c.channel_ext_id, c.source_ref, run=run, model=model)
+    descs: dict[int, str | None] = {}
 
-    with ThreadPoolExecutor(max_workers=min(_VISION_CONCURRENCY, len(media_idx))) as ex:
-        descs = dict(zip(media_idx, ex.map(describe, media_idx)))
+    if vision_idx:
+        def describe(i: int):
+            c = cands[i]
+            return describe_media(c.channel_ext_id, c.source_ref, run=run, model=model)
+        with ThreadPoolExecutor(max_workers=min(_VISION_CONCURRENCY, len(vision_idx))) as ex:
+            descs.update(dict(zip(vision_idx, ex.map(describe, vision_idx))))
+
+    # Audio is GPU/ANE-bound and shares one cached model → run sequentially.
+    for i in audio_idx:
+        c = cands[i]
+        descs[i] = transcribe_audio(c.channel_ext_id, c.source_ref, run=run,
+                                    transcribe_fn=transcribe_fn)
 
     out: list[Candidate] = []
     for i, c in enumerate(cands):
