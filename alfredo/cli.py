@@ -1,4 +1,4 @@
-"""Alfredo CLI: run | seed | channels | items | item | dedupe | backfill-refs | backfill-audio."""
+"""Alfredo CLI: run | seed | channels | items | item | dedupe | backfill-refs | backfill-audio | control."""
 from __future__ import annotations
 
 import argparse
@@ -213,6 +213,14 @@ def _cmd_work_channels(args) -> int:
     return 0
 
 
+def _cmd_control(args) -> int:
+    from alfredo.control import daemon
+    if args.once:
+        daemon.poll_once()
+        return 0
+    return daemon.run()
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="alfredo")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -271,6 +279,13 @@ def main(argv=None) -> int:
     pwc = wsub.add_parser("channels", help="list work channels")
     pwc.add_argument("--tier", dest="tier", default=None)
     pwc.set_defaults(func=_cmd_work_channels)
+
+    pctl = sub.add_parser("control", help="WhatsApp self-chat control daemon")
+    ctlsub = pctl.add_subparsers(dest="control_cmd", required=True)
+    pctlr = ctlsub.add_parser("run", help="run the control daemon loop")
+    pctlr.add_argument("--once", action="store_true",
+                       help="run a single poll cycle and exit (for testing)")
+    pctlr.set_defaults(func=_cmd_control)
 
     args = p.parse_args(argv)
     return args.func(args)
