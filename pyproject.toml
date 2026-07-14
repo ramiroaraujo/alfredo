@@ -3,7 +3,7 @@ name = "alfredo"
 version = "0.1.0"
 description = "Mayordomo familiar: destila WhatsApp + Gmail en una task list"
 requires-python = ">=3.12"
-dependencies = ["mlx-whisper"]
+dependencies = ["mlx-whisper", "mcp>=1.2"]
 
 [build-system]
 requires = ["setuptools>=68"]

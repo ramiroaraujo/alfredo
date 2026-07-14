@@ -145,11 +145,13 @@ Inline MCP config:
 
 A minimal stdio MCP server exposing one tool, `confirm`, referenced as
 `mcp__alfredo_perm__confirm`. Claude calls it for any tool not resolved by the
-allowlist. Contract (**to be pinned at implementation** — see §9):
+allowlist. Contract (**pinned by the Task 1 spike — see §9.1**):
 
 - **Input:** `{ tool_name: str, input: object }`.
 - **Output (JSON-stringified):** allow → `{"behavior":"allow","updatedInput": <input>}`;
   deny → `{"behavior":"deny","message": "<reason>"}`.
+- Register as `@mcp.tool(structured_output=False)` — a plain typed return otherwise
+  makes FastMCP emit structured content the CLI rejects (§9.1 gotcha).
 
 Behavior:
 
@@ -243,19 +245,91 @@ safe set, mutating Alfredo CLIs (`item … done/dismiss`), config edits,
   dedicated file.
 - `scripts/alfredo-control.sh` (optional wrapper) mirroring `alfredo-cron.sh`.
 
-## 9. Open items to verify at implementation time
+## 9. Confirmed contracts (verified 2026-07-14, Task 1 spike)
 
-1. **Permission-tool JSON contract** — exact input field names and the allow/deny
-   return shape (`behavior`/`updatedInput`/`message`). Known from the Agent SDK but
-   under-documented for the CLI. Pin with a throwaway MCP server + `claude --debug`.
-2. **Allowlist-first behavior** — confirm that `--allowedTools` entries are
-   auto-approved and only the remainder hit `--permission-prompt-tool`.
-3. **`wacli` specifics** — confirm `messages list --after` cursor semantics and that
-   `send text` returns cleanly; confirm whether a `sync --follow`/webhook mode exists
-   for a future push upgrade.
-4. **`--resume` + `-p` + `--output-format json`** — confirm the envelope re-emits
-   `session_id` on resumed turns and that resume continues (not replays) from the
-   same working directory.
+Pinned empirically against `claude` CLI 2.1.197 (`mcp==1.28.1`) and the installed
+`wacli`. Probe method: a throwaway FastMCP server used as `--permission-prompt-tool`,
+plus real `wacli send`/`messages list` round-trips against the self-chat. Each fact
+below is marked **CONFIRMED** (observed) or **ASSUMED** (best-known, to re-check at
+the Task 9 end-to-end smoke).
+
+### 9.1 Permission-tool I/O shape — CONFIRMED
+
+Claude invokes the permission tool with **exactly** these two named params:
+
+- `tool_name` — string (e.g. `"Write"`, `"Bash"`).
+- `input` — object (the tool's own input, e.g. `{"file_path": "...", "content": "..."}`
+  for `Write`; `{"command": "...", "description": "..."}` for `Bash`).
+
+The tool must return a **JSON-stringified** decision (as the tool's text result):
+
+- allow → `{"behavior":"allow","updatedInput": <input>}`
+- deny  → `{"behavior":"deny","message": "<reason>"}`
+
+A returned `deny` was accepted cleanly: the run finished with `is_error:false`, the
+blocked tool appeared under `permission_denials`, and the file was **not** written.
+
+**Gotcha (must apply in `permission_server.py`):** with FastMCP a plain `-> str`
+return auto-generates an `outputSchema`, so FastMCP emits *structured* content and
+the CLI rejects it: *"Permission prompt tool returned an invalid result. Expected a
+single text block param with type=\"text\" and a string text value."* Register the
+tool as `@mcp.tool(structured_output=False)` (verified: this drops the outputSchema
+and the deny/allow is accepted). Do **not** set
+`_meta["anthropic/requiresUserInteraction"]=true` on `confirm` (would force-deny).
+
+### 9.2 Allowlist-first — CONFIRMED
+
+With `--allowedTools Read`, a prompt that reads a file **and** writes one: `Read`
+ran automatically and **never** reached `confirm`; `Write` and `Bash` **both**
+reached `confirm`. So `--allowedTools` entries are auto-approved and only the
+remainder hit `--permission-prompt-tool`, exactly as §6 assumes.
+
+**Environment gotcha for the daemon/runner (and for local repro):**
+- Must run with `ANTHROPIC_API_KEY` stripped from the child env (the codebase's
+  `strip_anthropic_key=True` / `shell.run_wacli` pattern). With the key set, the
+  nested `claude -p` errors `400 "Credit balance is too low"` and never reasons.
+- The user's global `~/.claude/settings.json` (`permissions.defaultMode:"auto"`,
+  `skipAutoPermissionPrompt:true`, a 640-entry allow list) will auto-approve
+  destructive tools and **bypass** `--permission-prompt-tool` entirely. The runner
+  must pin its own permission surface so the global settings don't leak in — pass an
+  explicit `--settings` (minimal `{"permissions":{"defaultMode":"default","allow":[]}}`)
+  and rely on `--allowedTools` + `--mcp-config`/`--strict-mcp-config`. Under these
+  isolated settings the confirm gate fires as designed.
+
+### 9.3 Session `--resume` round-trip (`-p` + `--output-format json`) — CONFIRMED
+
+- Turn 1 envelope contains `session_id`.
+- `claude -p "..." --resume <sid> --output-format json` **continues** (not replays):
+  a codeword set in turn 1 was recalled in turn 2.
+- The resumed envelope **re-emits `session_id`**, and in this CLI version it **does
+  not rotate** (turn-2 `session_id` equals turn-1's). Task 5 should still read the
+  returned `session_id` each turn and persist it (cheap, and robust if a future CLI
+  version rotates), but no rotation was observed.
+
+### 9.4 `wacli` self-chat send + list cursor — CONFIRMED
+
+- `wacli send text --to <own_jid> --message ... --json` returns
+  `{"success":true,"data":{"id":"<MsgID>","sent":true,"to":...}}` — **`send` echoes
+  the new `MsgID`** (`data.id`). Plain (non-JSON) output also prints `... (id <MsgID>)`.
+  Task 7's confirm poll can anchor on this MsgID instead of text-matching.
+- `messages list --chat <own_jid> --json --asc` returns messages with `MsgID`,
+  `FromMe` (bool; `true` for self-chat), RFC3339 `Timestamp` (whole-second precision,
+  e.g. `2026-07-14T18:36:27Z`), and `Text`. **Envelope shape varies:** plain list is
+  `{"success":true,"data":{"messages":[...]}}`, but a full-text-search path can nest
+  as `{"data":{"fts":true,"messages":[...]}}`; the existing `sources/whatsapp.py`
+  reader (`(payload.get("data") or {}).get("messages")`) handles both.
+- **`--after <ts>` is EXCLUSIVE of the boundary second** (CONFIRMED, and this
+  **corrects** the "boundary repeats with inclusive --after" comment in
+  `sources/whatsapp.py`): passing the exact whole-second `Timestamp` of a message
+  returns only strictly-later messages, not that message. Implication for the confirm
+  poll: `--after <send_ts>` will *not* re-read the confirm prompt just sent, and any
+  answer landing in a *later* second is returned — but an answer in the *same whole
+  second* as the send could be missed. Prefer anchoring on the send's `MsgID`
+  (or the send `Timestamp`) rather than relying on second-granularity `--after`.
+  (Note: whole-second truncation means messages sharing a cursor second can also be
+  skipped by the existing collector; out of scope for this task, flagged for later.)
+- `wacli sync --follow` exists (default true), so the v2 push-transport upgrade in
+  §11 is viable.
 
 ## 10. Testing
 
