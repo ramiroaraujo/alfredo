@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ramiroaraujo.alfredo-control</string>
+
+    <!-- Long-running WhatsApp self-chat control daemon (`alfredo control run`). -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/ramiroaraujo/Development/alfredo/scripts/alfredo-control.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/ramiroaraujo/Development/alfredo</string>
+
+    <!-- Durable daemon: start at load and keep it alive (restart if it dies). -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/ramiroaraujo/.alfredo/control.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/ramiroaraujo/.alfredo/control.log</string>
+</dict>
+</plist>
