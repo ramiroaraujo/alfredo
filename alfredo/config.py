@@ -117,3 +117,59 @@ def work_name() -> str:
 def work_slack_handle() -> str:
     """Slack @handle for the work-track persona (classifier context)."""
     return load_work().get("slack_handle", "")
+
+
+# --- Control channel (WhatsApp self-chat → interactive Claude session) ---
+# See docs/superpowers/specs/2026-07-14-whatsapp-control-channel-design.md.
+CONTROL_MODEL = os.environ.get("ALFREDO_CONTROL_MODEL", "claude-opus-4-8")
+CONTROL_PREFIX = "."
+CONTROL_POLL_INTERVAL = 12       # seconds between polls
+CONTROL_CONFIRM_TIMEOUT = 300    # seconds to await a destructive-op confirmation
+CONTROL_REPLY_CAP = 3500         # max chars sent back to WhatsApp per reply
+CONTROL_DEFAULT_ALLOWED_TOOLS = [
+    "Read", "Grep", "Glob",
+    "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)",
+    "Bash(python -m alfredo items:*)", "Bash(python -m alfredo channels:*)",
+]
+# Repo root, used as the control session's working directory by default.
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_control() -> dict:
+    return load_local().get("control", {})
+
+
+def control_enabled() -> bool:
+    return bool(load_control().get("enabled", False))
+
+
+def control_prefix() -> str:
+    return load_control().get("prefix", CONTROL_PREFIX)
+
+
+def control_model() -> str:
+    return load_control().get("model", CONTROL_MODEL)
+
+
+def control_allowed_tools() -> list[str]:
+    return load_control().get("allowed_tools", CONTROL_DEFAULT_ALLOWED_TOOLS)
+
+
+def control_poll_interval() -> int:
+    return int(load_control().get("poll_interval_secs", CONTROL_POLL_INTERVAL))
+
+
+def control_confirm_timeout() -> int:
+    return int(load_control().get("confirm_timeout_secs", CONTROL_CONFIRM_TIMEOUT))
+
+
+def control_reply_cap() -> int:
+    return int(load_control().get("reply_char_cap", CONTROL_REPLY_CAP))
+
+
+def control_ack() -> bool:
+    return bool(load_control().get("ack", True))
+
+
+def control_working_dir() -> str:
+    return load_control().get("working_dir", str(_REPO_ROOT))
