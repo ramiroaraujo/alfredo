@@ -24,6 +24,7 @@ def run_cmd(
     strip_anthropic_key: bool = False,
     input_text: str | None = None,
     timeout: int = 300,
+    cwd: str | None = None,
 ) -> str:
     """Run `args`, return stdout. Raises ShellError if returncode != 0."""
     env = os.environ.copy()
@@ -36,6 +37,7 @@ def run_cmd(
         env=env,
         input=input_text,
         timeout=timeout,
+        cwd=cwd,
     )
     if proc.returncode != 0:
         raise ShellError(args, proc.returncode, proc.stderr)
