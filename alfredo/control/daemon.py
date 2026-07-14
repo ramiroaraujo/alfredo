@@ -11,7 +11,7 @@ from alfredo.shell import ShellError, run_cmd
 from alfredo.sources.base import Runner
 
 # Prefixes of our own outbound messages — never treated as commands.
-_OWN_PREFIXES = ("⚠️", "⏳", "📋", "✅", "❌", "🔄")
+_OWN_PREFIXES = ("⚠️", "⏳", "📋", "✅", "❌", "🔄", "ℹ️", "❓")
 
 
 def strip_prefix(text: str, prefix: str) -> str:
@@ -70,6 +70,13 @@ def poll_once(*, run: Runner = run_cmd, now: str | None = None, send=whatsapp_io
         print(f"control: wacli sync failed: {e}", file=sys.stderr)
 
     last_ts, last_id = state.read_cursor()
+    if last_ts is None:
+        # First-ever start (or a cursor that read back empty — see corruption
+        # tolerance in state.read_cursor): seed the cursor to `now` so historical
+        # self-chat is NOT reprocessed (spec §5.1). Dispatch nothing this cycle;
+        # real commands arrive strictly after `now` (wacli `--after` is exclusive).
+        state.write_cursor(now, "")
+        return 0
     msgs = whatsapp_io.list_self_messages(last_ts, run=run)
     commands = select_commands(msgs, last_msg_id=last_id, prefix=config.control_prefix())
     for m in commands:
@@ -83,6 +90,9 @@ def poll_once(*, run: Runner = run_cmd, now: str | None = None, send=whatsapp_io
             send(f"❌ error interno: {str(e)[:300]}")
     # Advance past trailing non-command messages so they aren't re-listed forever.
     if msgs:
+        # Known limitation (spec §9.4): `--after` is exclusive at whole-second
+        # granularity, so a command sharing this last message's whole second and
+        # arriving after it can be missed (fails safe — missed, not double-run).
         state.write_cursor(msgs[-1]["Timestamp"], msgs[-1]["MsgID"])
     return len(commands)
 

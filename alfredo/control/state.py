@@ -19,7 +19,10 @@ def read_cursor() -> tuple[str | None, str | None]:
     p = _state_path()
     if not p.exists():
         return (None, None)
-    d = json.loads(p.read_text())
+    try:
+        d = json.loads(p.read_text())
+    except (json.JSONDecodeError, OSError):
+        return (None, None)
     return (d.get("last_ts"), d.get("last_msg_id"))
 
 
@@ -31,7 +34,10 @@ def read_session() -> str | None:
     p = _session_path()
     if not p.exists():
         return None
-    return json.loads(p.read_text()).get("session_id") or None
+    try:
+        return json.loads(p.read_text()).get("session_id") or None
+    except (json.JSONDecodeError, OSError):
+        return None
 
 
 def write_session(session_id: str, *, now: str) -> None:

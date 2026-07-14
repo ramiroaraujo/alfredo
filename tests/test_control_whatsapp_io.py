@@ -49,3 +49,20 @@ def test_list_self_messages_handles_null_payload(monkeypatch):
     monkeypatch.setattr(config, "load_local", lambda: {"own_jid": "5490000000000@s.whatsapp.net"})
     run = _fake_run([json.dumps({"data": {"messages": None}})])
     assert whatsapp_io.list_self_messages(None, run=run) == []
+
+
+def test_list_self_messages_paginates_and_dedups(monkeypatch):
+    monkeypatch.setattr(config, "load_local", lambda: {"own_jid": "5490000000000@s.whatsapp.net"})
+    page1 = json.dumps({"data": {"messages": [
+        {"MsgID": "A", "Timestamp": "2026-07-14T10:00:00Z", "FromMe": True, "Text": "a"},
+        {"MsgID": "B", "Timestamp": "2026-07-14T10:00:01Z", "FromMe": True, "Text": "b"},
+    ]}})
+    page2 = json.dumps({"data": {"messages": [
+        {"MsgID": "B", "Timestamp": "2026-07-14T10:00:01Z", "FromMe": True, "Text": "b"},
+        {"MsgID": "C", "Timestamp": "2026-07-14T10:00:02Z", "FromMe": True, "Text": "c"},
+    ]}})
+    pages = [page1, page2]
+    def run(args, **kw):
+        return pages.pop(0) if pages else json.dumps({"data": {"messages": []}})
+    msgs = whatsapp_io.list_self_messages(None, run=run, limit=2)
+    assert [m["MsgID"] for m in msgs] == ["A", "B", "C"]

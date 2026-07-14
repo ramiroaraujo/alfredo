@@ -25,7 +25,8 @@ def list_self_messages(after: str | None, *, run: Runner = run_cmd,
                        limit: int = 200) -> list[dict]:
     """All self-chat messages since `after` (RFC3339), oldest first, deduped by MsgID.
     Paginates like the collector: wacli caps at `limit`, so advance --after until a
-    short page. `--after` is inclusive, so the boundary message repeats (deduped)."""
+    short page. `--after` is EXCLUSIVE at whole-second granularity (spec §9.4); the
+    MsgID dedup here is defensive against overlap when pages share a whole second."""
     jid = config.own_jid()
     out: list[dict] = []
     seen: set[str] = set()

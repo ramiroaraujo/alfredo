@@ -27,6 +27,8 @@ def test_select_commands_skips_boundary_repeat():
 def test_poll_once_runs_command_and_replies(tmp_db, monkeypatch):
     monkeypatch.setattr(config, "load_local", lambda: {
         "own_jid": "5490000000000@s.whatsapp.net", "control": {"ack": False}})
+    # Seed a cursor so we exercise the normal dispatch path, not the first-start seed.
+    state.write_cursor("2026-07-14T09:59:00Z", "PREV")
     # wacli sync (returns ""), then messages list, then claude turn.
     page = json.dumps({"data": {"messages": [
         {"MsgID": "A", "FromMe": True, "Text": ". what is 6*7?", "Timestamp": "2026-07-14T10:00:00Z"}]}})
@@ -41,6 +43,21 @@ def test_poll_once_runs_command_and_replies(tmp_db, monkeypatch):
     assert n == 1
     assert "42" in sent[-1]
     assert state.read_cursor()[1] == "A"   # cursor advanced to the command
+
+
+def test_poll_once_first_start_seeds_cursor_and_dispatches_nothing(tmp_db, monkeypatch):
+    monkeypatch.setattr(config, "load_local", lambda: {
+        "own_jid": "5490000000000@s.whatsapp.net", "control": {"ack": False}})
+    calls = []
+    def run(args, **kw):
+        calls.append(args)
+        return ""   # wacli sync returns ""; list must not be called this cycle
+    sent = []
+    n = daemon.poll_once(run=run, now="2026-07-14T10:00:00Z", send=sent.append)
+    assert n == 0
+    assert state.read_cursor() == ("2026-07-14T10:00:00Z", "")
+    assert sent == []
+    assert not any(a[1:3] == ["messages", "list"] for a in calls)  # no history scan
 
 
 def test_handle_reset_is_builtin(tmp_db, monkeypatch):

@@ -14,7 +14,7 @@ from alfredo.control import permission, whatsapp_io
 mcp = FastMCP("alfredo_perm")
 
 # Prefixes of our own outbound (daemon + this server) messages — never an answer.
-_OWN_PREFIXES = ("⚠️", "⏳", "📋", "✅", "❌", "🔄")
+_OWN_PREFIXES = ("⚠️", "⏳", "📋", "✅", "❌", "🔄", "ℹ️", "❓")
 _ANCHOR_BUFFER_SECS = 30   # list-window start (now-buffer): comfortably before the confirm send
 
 

@@ -58,3 +58,14 @@ def test_run_turn_error_envelope_returns_error_string(tmp_db, monkeypatch):
     out = runner.run_turn("x", run=run, now="2026-07-14T10:00:00Z")
     assert out.startswith("❌")
     assert "boom" in out
+
+
+def test_run_turn_shell_error_returns_error_string(tmp_db, monkeypatch):
+    from alfredo.shell import ShellError
+    monkeypatch.setattr(config, "load_local", lambda: {"control": {}})
+    state.write_session("KEEP", now="2026-07-14T09:00:00Z")
+    def run(args, **kw):
+        raise ShellError(args, 1, "boom")
+    out = runner.run_turn("x", run=run, now="2026-07-14T10:00:00Z")
+    assert out.startswith("❌")
+    assert state.read_session() == "KEEP"
