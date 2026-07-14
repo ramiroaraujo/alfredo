@@ -391,8 +391,8 @@ git commit -m "feat(control): cursor + session state persistence"
 **Interfaces:**
 - Consumes: `config.own_jid()`, `config.WACLI_BIN`, `shell.run_cmd`, `shell.run_wacli`.
 - Produces:
-  - `whatsapp_io.send_self(text: str, *, run: Runner = run_cmd) -> None`
-  - `whatsapp_io.list_self_messages(after: str | None, *, run: Runner = run_cmd, limit: int = 200) -> list[dict]` — raw wacli message dicts from the self-chat, oldest first, deduped by `MsgID`.
+  - `whatsapp_io.send_self(text: str, *, run: Runner = run_cmd) -> str | None` — sends via `wacli send text … --json` and returns the new `MsgID` (`data.id`), or `None`. (Task 1 spike confirmed `send --json` echoes the MsgID; Task 7 anchors its confirm poll on it.)
+  - `whatsapp_io.list_self_messages(after: str | None, *, run: Runner = run_cmd, limit: int = 200) -> list[dict]` — raw wacli message dicts from the self-chat, oldest first, deduped by `MsgID`. NOTE: Task 1 confirmed `--after` is EXCLUSIVE at whole-second granularity (the MsgID dedup here is therefore defensive, not load-bearing).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -414,14 +414,22 @@ def _fake_run(script):
     return run
 
 
-def test_send_self_builds_wacli_command(monkeypatch):
+def test_send_self_builds_wacli_command_and_returns_id(monkeypatch):
     monkeypatch.setattr(config, "load_local", lambda: {"own_jid": "5490000000000@s.whatsapp.net"})
-    run = _fake_run([""])
-    whatsapp_io.send_self("hola", run=run)
+    run = _fake_run([json.dumps({"success": True, "data": {"id": "MID1", "sent": True}})])
+    mid = whatsapp_io.send_self("hola", run=run)
+    assert mid == "MID1"
     args = run.calls[0]
     assert args[:4] == [config.WACLI_BIN, "send", "text"]
     assert "--to" in args and "5490000000000@s.whatsapp.net" in args
     assert "--message" in args and "hola" in args
+    assert "--json" in args
+
+
+def test_send_self_returns_none_when_no_id(monkeypatch):
+    monkeypatch.setattr(config, "load_local", lambda: {"own_jid": "5490000000000@s.whatsapp.net"})
+    run = _fake_run([json.dumps({"success": True, "data": {}})])
+    assert whatsapp_io.send_self("hola", run=run) is None
 
 
 def test_list_self_messages_returns_raw_dicts(monkeypatch):
@@ -465,9 +473,15 @@ from alfredo.sources.base import Runner
 _MAX_PAGES = 100
 
 
-def send_self(text: str, *, run: Runner = run_cmd) -> None:
-    run_wacli([config.WACLI_BIN, "send", "text",
-               "--to", config.own_jid(), "--message", text], run=run)
+def send_self(text: str, *, run: Runner = run_cmd) -> str | None:
+    """Send a message to the self-chat; return the new MsgID (wacli `send --json`
+    echoes `data.id`), or None if absent."""
+    raw = run_wacli([config.WACLI_BIN, "send", "text",
+                     "--to", config.own_jid(), "--message", text, "--json"], run=run)
+    try:
+        return (json.loads(raw).get("data") or {}).get("id")
+    except (json.JSONDecodeError, AttributeError):
+        return None
 
 
 def list_self_messages(after: str | None, *, run: Runner = run_cmd,
@@ -609,6 +623,8 @@ def test_build_args_first_turn_has_no_resume():
     assert args[args.index("--permission-prompt-tool") + 1] == runner.PERMISSION_TOOL
     assert args[args.index("--allowedTools") + 1] == "Read,Grep"
     assert args[args.index("--model") + 1] == "m"
+    assert args[args.index("--settings") + 1] == runner.ISOLATED_SETTINGS
+    assert "--strict-mcp-config" in args
 
 
 def test_build_args_resumes_when_session_present():
@@ -677,6 +693,11 @@ from alfredo.shell import ShellError, run_cmd
 from alfredo.sources.base import Runner
 
 PERMISSION_TOOL = "mcp__alfredo_perm__confirm"
+# Pin our own permission surface. WITHOUT this, the user's global ~/.claude/settings.json
+# (defaultMode:auto + a large allow list) auto-approves destructive tools and BYPASSES
+# --permission-prompt-tool entirely — the confirm gate never fires (Task 1 spike §9.2).
+# --strict-mcp-config prevents other configured MCP servers from loading into the turn.
+ISOLATED_SETTINGS = '{"permissions":{"defaultMode":"default","allow":[]}}'
 _TURN_TIMEOUT = 1800   # a turn may edit code + run tests + await confirmations
 
 
@@ -693,7 +714,9 @@ def build_args(prompt: str, *, session_id: str | None, model: str,
     args = [config.CLAUDE_BIN, "-p", prompt,
             "--output-format", "json",
             "--model", model,
+            "--settings", ISOLATED_SETTINGS,
             "--mcp-config", mcp_config,
+            "--strict-mcp-config",
             "--permission-prompt-tool", PERMISSION_TOOL,
             "--allowedTools", ",".join(allowed_tools)]
     if session_id:
@@ -752,7 +775,7 @@ git commit -m "feat(control): session-resuming claude runner"
 - Produces:
   - `permission.summarize(tool_name: str, tool_input: dict) -> str` — a one-line human summary.
   - `permission.is_yes(text: str) -> bool`
-  - `permission.decide(tool_name, tool_input, *, send, poll, sleep, now, timeout) -> dict` — sends a confirm, polls for an answer, returns `{"behavior":"allow","updatedInput":tool_input}` or `{"behavior":"deny","message":...}`. `send(text)->None`; `poll()->dict|None` (next answer message or None); `now()->float`; `sleep(secs)->None`.
+  - `permission.decide(tool_name, tool_input, *, send, make_poll, sleep, now, timeout) -> dict` — sends a confirm (capturing its MsgID), builds an answer-poll anchored on that MsgID, and returns `{"behavior":"allow","updatedInput":tool_input}` or `{"behavior":"deny","message":...}`. `send(text) -> str | None` (returns the confirm MsgID); `make_poll(confirm_msg_id) -> Callable[[], dict | None]` (each poll() call yields the next answer message after the confirm, or None); `now()->float`; `sleep(secs)->None`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -779,18 +802,29 @@ def test_decide_allow_on_yes():
     answers = [None, {"Text": "sí"}]
     res = permission.decide(
         "Write", {"file_path": "x"},
-        send=sent.append,
-        poll=lambda: answers.pop(0),
+        send=lambda t: (sent.append(t) or "CID"),
+        make_poll=lambda after_id: (lambda: answers.pop(0)),
         sleep=lambda s: None, now=lambda: 0.0, timeout=300)
     assert res == {"behavior": "allow", "updatedInput": {"file_path": "x"}}
     assert sent and sent[0].startswith("⚠️")
 
 
+def test_decide_anchors_poll_on_confirm_msgid():
+    seen = {}
+    permission.decide(
+        "Write", {"file_path": "x"},
+        send=lambda t: "CONFIRM_ID",
+        make_poll=lambda after_id: (seen.__setitem__("id", after_id),
+                                    lambda: {"Text": "sí"})[1],
+        sleep=lambda s: None, now=lambda: 0.0, timeout=300)
+    assert seen["id"] == "CONFIRM_ID"   # poll was anchored on the confirm's MsgID
+
+
 def test_decide_deny_on_no():
     res = permission.decide(
         "Bash", {"command": "rm -rf /"},
-        send=lambda t: None,
-        poll=lambda: {"Text": "no"},
+        send=lambda t: "CID",
+        make_poll=lambda after_id: (lambda: {"Text": "no"}),
         sleep=lambda s: None, now=lambda: 0.0, timeout=300)
     assert res["behavior"] == "deny"
 
@@ -802,8 +836,8 @@ def test_decide_deny_on_timeout():
         return clock["t"]
     res = permission.decide(
         "Write", {"file_path": "x"},
-        send=lambda t: None,
-        poll=lambda: None,               # never answers
+        send=lambda t: "CID",
+        make_poll=lambda after_id: (lambda: None),   # never answers
         sleep=lambda s: None, now=now, timeout=300)
     assert res["behavior"] == "deny"
     assert "timeout" in res["message"].lower() or "no confirm" in res["message"].lower()
@@ -843,12 +877,13 @@ def is_yes(text: str) -> bool:
 
 
 def decide(tool_name: str, tool_input: dict, *,
-           send: Callable[[str], None],
-           poll: Callable[[], dict | None],
+           send: Callable[[str], str | None],
+           make_poll: Callable[[str | None], Callable[[], dict | None]],
            sleep: Callable[[float], None],
            now: Callable[[], float],
            timeout: int) -> dict:
-    send(f"⚠️ {summarize(tool_name, tool_input)} — respondé `sí` / `no`")
+    confirm_id = send(f"⚠️ {summarize(tool_name, tool_input)} — respondé `sí` / `no`")
+    poll = make_poll(confirm_id)
     deadline = now() + timeout
     while now() < deadline:
         msg = poll()
@@ -884,12 +919,12 @@ git commit -m "feat(control): permission decision core (summarize/is_yes/decide)
 **Interfaces:**
 - Consumes: `permission.decide`, `whatsapp_io.send_self`, `whatsapp_io.list_self_messages`, `config.own_jid()`, `config.control_confirm_timeout()`.
 - Produces:
-  - `permission_server.mcp` — a `FastMCP("alfredo_perm")` instance exposing tool `confirm`.
-  - `permission_server._make_poll(anchor_ts: str | None) -> Callable[[], dict|None]` — returns the next self-chat answer after `anchor_ts`, skipping our own `⚠️`/`⏳`/`📋`/`✅`/`❌` outbound messages.
-  - `permission_server.confirm_impl(tool_name: str, tool_input: dict) -> str` — the tool body (JSON string); registered as the `confirm` MCP tool.
+  - `permission_server.mcp` — a `FastMCP("alfredo_perm")` instance exposing tool `confirm`, registered `@mcp.tool(structured_output=False)` (Task 1 §9.1: a typed `-> str` return otherwise makes FastMCP emit structured content the CLI rejects).
+  - `permission_server._make_poll(confirm_msg_id: str | None) -> Callable[[], dict|None]` — yields the next inbound answer that appears strictly AFTER the confirm message (by MsgID), skipping our own `⚠️`/`⏳`/`📋`/`✅`/`❌`/`🔄` outbound markers.
+  - `permission_server.confirm_impl(tool_name: str, tool_input: dict) -> str` — the tool body (JSON string).
   - Runs as `python -m alfredo.control.permission_server` (calls `mcp.run()`).
 
-Depends on Task 1's confirmed input field names (`tool_name`, `tool_input`/`input`) and return shape. If the spike found different names, adjust the `confirm` tool signature here (single point of change).
+Task 1 confirmed the full contract (spec §9): params `tool_name` + `input`; allow/deny JSON return; `structured_output=False` mandatory; `send --json` echoes the confirm MsgID; `--after` exclusive at whole-second granularity (hence MsgID-anchored polling).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -900,31 +935,43 @@ import json
 from alfredo.control import permission_server
 
 
-def test_make_poll_skips_own_outbound_and_returns_answer(monkeypatch):
-    # After the anchor: our own "⚠️ ..." prompt, then the user's "sí".
-    seq = [[
-        {"MsgID": "P", "FromMe": True, "Text": "⚠️ Write config — sí/no",
+def test_make_poll_skips_until_after_confirm_and_returns_answer(monkeypatch):
+    # After the anchor: our own "⚠️" confirm (MsgID CID), then the user's "sí".
+    seq = [
+        {"MsgID": "CID", "FromMe": True, "Text": "⚠️ Write config — sí/no",
          "Timestamp": "2026-07-14T10:00:01Z"},
-        {"MsgID": "U", "FromMe": True, "Text": "sí",
-         "Timestamp": "2026-07-14T10:00:05Z"},
-    ]]
+        {"MsgID": "U", "FromMe": True, "Text": "sí", "Timestamp": "2026-07-14T10:00:05Z"},
+    ]
     monkeypatch.setattr(permission_server.whatsapp_io, "list_self_messages",
-                        lambda after, **kw: seq[0])
-    poll = permission_server._make_poll("2026-07-14T10:00:00Z")
+                        lambda after, **kw: seq)
+    poll = permission_server._make_poll("CID")
     msg = poll()
     assert msg is not None and msg["Text"] == "sí"
 
 
-def test_confirm_impl_denies_and_returns_json(monkeypatch):
-    monkeypatch.setattr(permission_server.whatsapp_io, "send_self", lambda t, **kw: None)
-    # anchor list (before send) then an immediate "no"
-    msgs = [{"MsgID": "U", "FromMe": True, "Text": "no",
-             "Timestamp": "2026-07-14T10:00:05Z"}]
+def test_make_poll_ignores_messages_before_confirm(monkeypatch):
+    # A pre-existing note BEFORE the confirm must not be mistaken for the answer.
+    seq = [
+        {"MsgID": "OLD", "FromMe": True, "Text": "comprar pan", "Timestamp": "2026-07-14T09:59:59Z"},
+        {"MsgID": "CID", "FromMe": True, "Text": "⚠️ …", "Timestamp": "2026-07-14T10:00:01Z"},
+        {"MsgID": "U", "FromMe": True, "Text": "no", "Timestamp": "2026-07-14T10:00:05Z"},
+    ]
     monkeypatch.setattr(permission_server.whatsapp_io, "list_self_messages",
-                        lambda after, **kw: msgs)
+                        lambda after, **kw: seq)
+    assert permission_server._make_poll("CID")()["Text"] == "no"
+
+
+def test_confirm_impl_denies_and_returns_json(monkeypatch):
+    monkeypatch.setattr(permission_server.whatsapp_io, "send_self", lambda t, **kw: "CID")
+    seq = [
+        {"MsgID": "CID", "FromMe": True, "Text": "⚠️ Bash rm x — sí/no", "Timestamp": "t1"},
+        {"MsgID": "U", "FromMe": True, "Text": "no", "Timestamp": "t2"},
+    ]
+    monkeypatch.setattr(permission_server.whatsapp_io, "list_self_messages",
+                        lambda after, **kw: seq)
+    monkeypatch.setattr(permission_server.config, "control_confirm_timeout", lambda: 300)
     out = permission_server.confirm_impl("Bash", {"command": "rm x"})
-    parsed = json.loads(out)
-    assert parsed["behavior"] == "deny"
+    assert json.loads(out)["behavior"] == "deny"
 ```
 
 - [ ] **Step 2: Run it, verify it fails**
@@ -954,14 +1001,28 @@ mcp = FastMCP("alfredo_perm")
 
 # Prefixes of our own outbound (daemon + this server) messages — never an answer.
 _OWN_PREFIXES = ("⚠️", "⏳", "📋", "✅", "❌", "🔄")
-_ANCHOR_BUFFER_SECS = 5   # small skew allowance between local clock and wacli timestamps
+_ANCHOR_BUFFER_SECS = 30   # list-window start (now-buffer): comfortably before the confirm send
 
 
-def _make_poll(anchor_ts: str | None) -> Callable[[], dict | None]:
-    """Return a poll() that yields the next inbound answer after `anchor_ts`,
-    skipping our own outbound markers. `None` until an answer appears."""
+def _make_poll(confirm_msg_id: str | None) -> Callable[[], dict | None]:
+    """Return a poll() yielding the next inbound answer that appears strictly AFTER
+    our confirm message (identified by `confirm_msg_id`), skipping our own outbound
+    markers. Returns None until such a message exists.
+
+    The list window is anchored ONCE here (now minus a small buffer) so it stays fixed
+    across poll() calls and always includes the confirm. `--after` is EXCLUSIVE at
+    whole-second granularity (Task 1 §9.4), so we dedup by walking forward to the
+    confirm MsgID rather than trusting a second-granularity timestamp cursor."""
+    anchor = (datetime.now(timezone.utc) - timedelta(seconds=_ANCHOR_BUFFER_SECS)
+              ).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     def poll() -> dict | None:
-        for m in whatsapp_io.list_self_messages(anchor_ts):
+        seen_confirm = confirm_msg_id is None   # no id → fall back to prefix-skip only
+        for m in whatsapp_io.list_self_messages(anchor):
+            if not seen_confirm:
+                if m.get("MsgID") == confirm_msg_id:
+                    seen_confirm = True
+                continue
             text = (m.get("Text") or m.get("DisplayText") or "").strip()
             if not text or text.startswith(_OWN_PREFIXES):
                 continue
@@ -971,24 +1032,22 @@ def _make_poll(anchor_ts: str | None) -> Callable[[], dict | None]:
 
 
 def confirm_impl(tool_name: str, tool_input: dict) -> str:
-    # Anchor on "now minus a small buffer" so we only read the reply that follows
-    # our confirm prompt (avoids paginating the whole self-chat history).
-    anchor = (datetime.now(timezone.utc) - timedelta(seconds=_ANCHOR_BUFFER_SECS)
-              ).strftime("%Y-%m-%dT%H:%M:%SZ")
     decision = permission.decide(
         tool_name, tool_input,
-        send=whatsapp_io.send_self,
-        poll=_make_poll(anchor),
+        send=whatsapp_io.send_self,      # returns the confirm's MsgID
+        make_poll=_make_poll,            # anchored on that MsgID
         sleep=time.sleep,
         now=time.monotonic,
         timeout=config.control_confirm_timeout())
     return json.dumps(decision)
 
 
-# NOTE: Claude's --permission-prompt-tool calls this with a FIXED payload shape —
-# parameters MUST be named exactly `tool_name` and `input` (confirmed in Task 1's
-# spike). `input` shadows the builtin locally; that's fine and intentional here.
-@mcp.tool()
+# NOTE: Claude's --permission-prompt-tool calls this with a FIXED payload — the params
+# MUST be named exactly `tool_name` and `input` (Task 1 §9.1). `input` shadows the
+# builtin locally; that's intentional. `structured_output=False` is MANDATORY — a plain
+# typed `-> str` return otherwise makes FastMCP emit structured content the CLI rejects
+# ("Expected a single text block…", Task 1 §9.1).
+@mcp.tool(structured_output=False)
 def confirm(tool_name: str, input: dict) -> str:
     """Permission-prompt tool: confirm a destructive tool over WhatsApp."""
     return confirm_impl(tool_name, input)
