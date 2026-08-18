@@ -228,6 +228,17 @@ def items_to_post(conn):
         "ORDER BY i.id").fetchall()
 
 
+def items_open_posted(conn):
+    """Open items already posted to the self-DM, with full fields: stale re-list candidates."""
+    return conn.execute(
+        "SELECT i.id, i.kind, i.title, i.detail, i.source_ref, i.source_ts, i.ext_url, "
+        "       i.dm_channel, i.dm_ts, c.name AS channel "
+        "FROM items i JOIN channels c ON c.id = i.channel_id "
+        "WHERE i.status='open' AND i.dm_ts IS NOT NULL "
+        "  AND i.kind IN ('action','followup','uncertain') "
+        "ORDER BY i.id").fetchall()
+
+
 def items_awaiting_reaction(conn):
     """Open items already posted: candidates to reconcile by reaction."""
     return conn.execute(

@@ -25,8 +25,10 @@ class AnsweredUnit:
     transcript: str   # "Them: <ask>\nRamiro (you): <reply>\n..."
 
 
-def collect_answered_candidates(conn, *, token: str | None = None,
-                                http=slack._http) -> list[AnsweredUnit]:
+def collect_answered_candidates(conn, *, token: str | None = None, http=slack._http,
+                                no_reply_ok_ids=frozenset()) -> list[AnsweredUnit]:
+    """Items in `no_reply_ok_ids` (stale re-list candidates) are checked even when Ramiro
+    never replied — the thread may show the ask got concluded without him."""
     token = token or os.environ[config.SLACK_TOKEN_ENV]
     user_id = config.work_slack_user_id()
     rows = conn.execute(
@@ -43,7 +45,10 @@ def collect_answered_candidates(conn, *, token: str | None = None,
             tail = slack.fetch_conversation_tail(channel, ask_ts, token=token, http=http)
         except slack.SlackError:
             continue
-        if not any(m.get("user") == user_id for m in tail):   # Ramiro never replied → still his
+        if not tail:   # silent thread → nothing to judge
+            continue
+        if r["id"] not in no_reply_ok_ids and \
+                not any(m.get("user") == user_id for m in tail):   # Ramiro never replied → still his
             continue
         ask_text = r["source_excerpt"] or r["title"]
         lines = [f"Them: {ask_text}"]

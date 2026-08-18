@@ -85,6 +85,7 @@ WORK_CLASSIFIER_MODEL = os.environ.get("ALFREDO_WORK_MODEL", "claude-opus-4-8")
 # Bounded windows keep the strong model practical (vs personal SEED_DAYS=30).
 WORK_SEED_DAYS = 7        # first seed + daily broad re-eval lookback
 WORK_FOLLOWUP_DAYS = 14   # awaiting-reply follow-up rescan window (used in v2-2)
+WORK_STALE_BUSINESS_DAYS = 2   # re-list a posted, unacknowledged item after N weekdays (Sat/Sun don't count)
 
 
 def _work_config_path() -> Path:

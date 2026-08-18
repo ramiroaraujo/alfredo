@@ -56,6 +56,33 @@ def test_collect_skips_when_ramiro_never_replied(work_db):
     assert answered.collect_answered_candidates(conn, token="t", http=http) == []
 
 
+def test_collect_includes_stale_item_without_own_reply(work_db):
+    conn = work_conn()
+    ch = _ch(conn)
+    iid = _item(conn, ch)
+    # Ramiro never replied, but the thread shows someone else concluding the ask
+    http = _tail_http(
+        replies_msgs=[{"ts": "100.0", "user": "U_OTHER", "text": "where do i find X?"}],
+        history_msgs=[{"ts": "102.0", "user": "U_OTHER2", "text": "found it myself, all set"}],
+        users={"real_name": "Sam"},
+    )
+    units = answered.collect_answered_candidates(conn, token="t", http=http,
+                                                 no_reply_ok_ids={iid})
+    assert len(units) == 1 and "all set" in units[0].transcript
+
+
+def test_collect_skips_stale_item_with_silent_thread(work_db):
+    conn = work_conn()
+    ch = _ch(conn)
+    iid = _item(conn, ch)
+    http = _tail_http(   # nobody said anything after the ask → nothing to judge
+        replies_msgs=[{"ts": "100.0", "user": "U_OTHER", "text": "where do i find X?"}],
+        history_msgs=[],
+    )
+    assert answered.collect_answered_candidates(conn, token="t", http=http,
+                                                no_reply_ok_ids={iid}) == []
+
+
 def test_collect_ignores_seguimiento_and_closed_and_no_colon(work_db):
     conn = work_conn()
     ch = _ch(conn)

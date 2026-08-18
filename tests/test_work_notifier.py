@@ -145,6 +145,56 @@ def test_post_new_posts_once_and_marks(work_db):
     assert notifier.post_new(conn, "D1", token="t", http=http, self_id="U_TEST") == 0  # nothing left
 
 
+# --- stale re-listing ---
+
+def test_business_days_skip_weekends():
+    from datetime import date
+    assert notifier._business_days_since(date(2026, 8, 13), date(2026, 8, 17)) == 2  # Thu→Mon
+    assert notifier._business_days_since(date(2026, 8, 14), date(2026, 8, 17)) == 1  # Fri→Mon
+    assert notifier._business_days_since(date(2026, 8, 14), date(2026, 8, 14)) == 0  # same day
+
+
+def test_stale_item_ids_two_business_days(work_db):
+    from datetime import datetime, timezone
+    conn = work_conn()
+    ch = _ch(conn)
+    thu = str(datetime(2026, 8, 13, 15, 0, tzinfo=timezone.utc).timestamp())  # Thu 12:00 BA
+    fri = str(datetime(2026, 8, 14, 15, 0, tzinfo=timezone.utc).timestamp())  # Fri 12:00 BA
+    a = _item(conn, ch)
+    store.mark_dm_posted(conn, a, channel="D1", ts=thu)
+    b = _item(conn, ch, ref="C9:2.0")
+    store.mark_dm_posted(conn, b, channel="D1", ts=fri)
+    _item(conn, ch, ref="C9:3.0")   # never posted → not a re-list candidate
+    now = datetime(2026, 8, 17, 15, 0, tzinfo=timezone.utc)   # Monday
+    assert notifier.stale_item_ids(conn, now=now) == {a}   # Thu is 2 weekdays back, Fri only 1
+
+
+def test_build_text_stale_marker():
+    row = {"kind": "action", "title": "Reply Ana", "detail": None,
+           "source_ts": None, "channel": "#eng"}
+    out = notifier._build_text(row, permalink=None, stale=True)
+    assert out.splitlines()[1] == "⏰ re-listed — still open"
+
+
+def test_repost_stale_reposts_and_strikes_old(work_db):
+    conn = work_conn()
+    ch = _ch(conn)
+    iid = _item(conn, ch, ext_url="https://x/p1")
+    store.mark_dm_posted(conn, iid, channel="D1", ts="100.0")
+    fresh = _item(conn, ch, ref="C9:2.0", ext_url="https://x/p2")
+    store.mark_dm_posted(conn, fresh, channel="D1", ts="200.0")       # posted but not stale
+    closed = _item(conn, ch, ref="C9:3.0", status="done", ext_url="https://x/p3")
+    store.mark_dm_posted(conn, closed, channel="D1", ts="300.0")      # stale id but already closed
+    http = fake_http({"chat.postMessage": {"ok": True, "ts": "999.0"},
+                      "chat.update": {"ok": True, "ts": "100.0"}})
+    assert notifier.repost_stale(conn, "D1", {iid, closed}, token="t", http=http) == 1
+    row = conn.execute("SELECT dm_channel, dm_ts FROM items WHERE id=?", (iid,)).fetchone()
+    assert (row["dm_channel"], row["dm_ts"]) == ("D1", "999.0")       # reactions follow the new msg
+    assert [c[0] for c in http.calls] == ["chat.postMessage", "chat.update"]
+    assert "⏰ re-listed — still open" in http.calls[0][1]["text"]
+    assert http.calls[1][1]["ts"] == "100.0" and "~Reply Ana~" in http.calls[1][1]["text"]
+
+
 # --- orchestration ---
 
 def test_notify_work_end_to_end(work_db):
@@ -156,7 +206,7 @@ def test_notify_work_end_to_end(work_db):
         "chat.postMessage": {"ok": True, "ts": "555.0"},
     })
     res = notifier.notify_work(conn, token="t", http=http)
-    assert res == {"posted": 1, "done": 0, "dismissed": 0, "annotated": 0}
+    assert res == {"posted": 1, "reposted": 0, "done": 0, "dismissed": 0, "annotated": 0}
 
 
 def test_notify_work_survives_resolve_failure(work_db):

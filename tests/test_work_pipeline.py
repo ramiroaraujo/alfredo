@@ -141,9 +141,9 @@ def test_pipeline_runs_notifier_pass(work_db, monkeypatch):
     from alfredo.work.context import work_conn
 
     calls = {}
-    def fake_notify(conn, *, token=None, http=None):
+    def fake_notify(conn, *, token=None, http=None, stale_ids=frozenset()):
         calls["ran"] = True
-        return {"posted": 2, "done": 1, "dismissed": 0, "annotated": 0}
+        return {"posted": 2, "reposted": 0, "done": 1, "dismissed": 0, "annotated": 0}
     monkeypatch.setattr(wp.work_notifier, "notify_work", fake_notify)
     monkeypatch.setattr(wp.work_collector, "collect_work", lambda *a, **k: [])
     monkeypatch.setattr(wp.classifier, "classify", lambda *a, **k: [])
@@ -174,7 +174,7 @@ def test_pipeline_notify_false_skips(work_db, monkeypatch):
     conn = work_conn()
     res = wp.run_work_pipeline(conn, token="t", http=None, run=lambda *a, **k: "[]",
                                now=None, notify=False)
-    assert res["notify"] == {"posted": 0, "done": 0, "dismissed": 0, "annotated": 0}
+    assert res["notify"] == {"posted": 0, "reposted": 0, "done": 0, "dismissed": 0, "annotated": 0}
 
 
 def test_pipeline_swallows_notifier_error(work_db, monkeypatch):
@@ -193,7 +193,8 @@ def test_pipeline_swallows_notifier_error(work_db, monkeypatch):
 
     conn = work_conn()
     res = wp.run_work_pipeline(conn, token="t", http=None, run=lambda *a, **k: "[]", now=None)
-    assert res["notify"] == {"posted": 0, "done": 0, "dismissed": 0, "annotated": 0}  # error → defaults
+    assert res["notify"] == {"posted": 0, "reposted": 0, "done": 0,
+                             "dismissed": 0, "annotated": 0}  # error → defaults
 
 
 def test_pipeline_runs_answered_pass(work_db, monkeypatch):
@@ -216,6 +217,35 @@ def test_pipeline_runs_answered_pass(work_db, monkeypatch):
     conn = work_conn()
     res = wp.run_work_pipeline(conn, token="t", http=None, run=lambda *a, **k: "[]", now=None)
     assert res["answered_closed"] == 1   # one resolved id reconciled
+
+
+def test_pipeline_threads_stale_ids_to_answered_and_notifier(work_db, monkeypatch):
+    from alfredo.work import pipeline as wp
+    from alfredo.work.context import work_conn
+
+    monkeypatch.setattr(wp.work_collector, "collect_work", lambda *a, **k: [])
+    monkeypatch.setattr(wp.classifier, "classify", lambda *a, **k: [])
+    monkeypatch.setattr(wp.deduper, "resolve",
+                        lambda *a, **k: wp.deduper.ResolveResult(new_items=[], updates=[]))
+    monkeypatch.setattr(wp.followup, "collect_followups", lambda *a, **k: [])
+    monkeypatch.setattr(wp.followup, "classify_followups", lambda *a, **k: [])
+    monkeypatch.setattr(wp.work_notifier, "stale_item_ids", lambda conn, now=None: {5})
+
+    captured = {}
+    def fake_collect_answered(conn, *, token=None, http=None, no_reply_ok_ids=frozenset()):
+        captured["answered"] = no_reply_ok_ids
+        return []
+    monkeypatch.setattr(wp.answered, "collect_answered_candidates", fake_collect_answered)
+    monkeypatch.setattr(wp.answered, "classify_answered", lambda *a, **k: [])
+    def fake_notify(conn, *, token=None, http=None, stale_ids=frozenset()):
+        captured["notify"] = stale_ids
+        return {"posted": 0, "reposted": 1, "done": 0, "dismissed": 0, "annotated": 0}
+    monkeypatch.setattr(wp.work_notifier, "notify_work", fake_notify)
+
+    conn = work_conn()
+    res = wp.run_work_pipeline(conn, token="t", http=None, run=lambda *a, **k: "[]", now=None)
+    assert captured["answered"] == {5} and captured["notify"] == {5}
+    assert res["notify"]["reposted"] == 1
 
 
 def test_pipeline_swallows_answered_error(work_db, monkeypatch):

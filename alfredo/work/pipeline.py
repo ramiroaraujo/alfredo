@@ -51,10 +51,15 @@ def run_work_pipeline(conn, *, token=None, http=slack._http, run=None, now=None,
     except Exception as e:   # follow-up pass must never bring down the incoming render
         print(f"follow-up pass failed: {e}", file=sys.stderr)
 
-    # --- answered-action reconcile: incoming asks Ramiro has since answered → done ---
+    # --- answered-action reconcile: incoming asks Ramiro has since answered → done.
+    # Stale items (in the DM >= WORK_STALE_BUSINESS_DAYS weekdays, still open) get the
+    # source check even without a reply from Ramiro; whatever stays open is re-listed. ---
     answered_closed = 0
+    stale_ids: set = set()
     try:
-        aunits = answered.collect_answered_candidates(conn, token=token, http=http)
+        stale_ids = work_notifier.stale_item_ids(conn, now=now)
+        aunits = answered.collect_answered_candidates(conn, token=token, http=http,
+                                                      no_reply_ok_ids=stale_ids)
         averdicts = answered.classify_answered(aunits, today=today, run=run,
                                                model=config.WORK_CLASSIFIER_MODEL)
         resolved = [v.item_id for v in averdicts if v.resolved]
@@ -63,10 +68,11 @@ def run_work_pipeline(conn, *, token=None, http=slack._http, run=None, now=None,
         print(f"answered-action pass failed: {e}", file=sys.stderr)
 
     # --- notifier pass: posts items to the self-DM and reconciles reactions ---
-    notify_res = {"posted": 0, "done": 0, "dismissed": 0, "annotated": 0}
+    notify_res = {"posted": 0, "reposted": 0, "done": 0, "dismissed": 0, "annotated": 0}
     if notify:
         try:
-            notify_res = work_notifier.notify_work(conn, token=token, http=http)
+            notify_res = work_notifier.notify_work(conn, token=token, http=http,
+                                                   stale_ids=stale_ids)
         except Exception as e:   # a network failure must not bring down the run
             print(f"notifier pass failed: {e}", file=sys.stderr)
 
