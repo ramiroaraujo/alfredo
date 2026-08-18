@@ -149,13 +149,16 @@ def _classify_chunk(
         return []
     prompt = build_prompt(cands, today=today, dismissed_hints=list(dismissed_hints),
                           prompt_path=prompt_path, context=context)
-    args = [config.CLAUDE_BIN, "-p", prompt,
+    # Prompt goes via stdin: as an argv element a 50-transcript chunk can exceed
+    # the OS ARG_MAX (~1MB on macOS) and claude dies with E2BIG before starting.
+    args = [config.CLAUDE_BIN, "-p",
             "--output-format", "json", "--model", model or config.CLASSIFIER_MODEL]
     last_err: Exception | None = None
     rows = None
     for _attempt in range(_CLASSIFY_ATTEMPTS):
         try:
-            raw = run(args, strip_anthropic_key=True, timeout=_CLASSIFY_TIMEOUT)
+            raw = run(args, strip_anthropic_key=True, input_text=prompt,
+                      timeout=_CLASSIFY_TIMEOUT)
             envelope = json.loads(raw)
             if envelope.get("is_error"):
                 raise ClassifierError(f"claude -p failed: {envelope.get('result')!r}")

@@ -174,7 +174,7 @@ def test_classify_preserves_order_across_parallel_chunks():
     import re
 
     def run(args, **kw):
-        refs = re.findall(r"\[(M\d+)\]", args[2])   # args[2] is the built prompt
+        refs = re.findall(r"\[(M\d+)\]", kw["input_text"])   # prompt arrives via stdin
         rows = [{"ref": r, "kind": "action", "title": "T"} for r in refs]
         return json.dumps({"is_error": False, "result": json.dumps(rows)})
 
@@ -187,7 +187,7 @@ def test_run_chunks_applies_custom_mapper_in_order():
     # run_chunks reuses the chunk/parallel/retry core but maps rows with a caller-supplied fn.
     import json, re
     def run(args, **kw):
-        refs = re.findall(r"\[(M\d+)\]", args[2])
+        refs = re.findall(r"\[(M\d+)\]", kw["input_text"])
         rows = [{"ref": r, "awaiting": True} for r in refs]
         return json.dumps({"is_error": False, "result": json.dumps(rows)})
     def map_rows(rows):

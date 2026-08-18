@@ -13,7 +13,7 @@ def test_work_prompt_used_and_context_injected():
     captured = {}
 
     def run(args, **kw):
-        captured["prompt"] = args[args.index("-p") + 1]
+        captured["prompt"] = kw["input_text"]
         return '{"is_error": false, "result": "[]"}'
 
     classifier.classify([_cand()], today="2026-06-23", run=run,
@@ -27,7 +27,7 @@ def test_personal_classify_unchanged(local_config):
     captured = {}
 
     def run(args, **kw):
-        captured["prompt"] = args[args.index("-p") + 1]
+        captured["prompt"] = kw["input_text"]
         return '{"is_error": false, "result": "[]"}'
 
     classifier.classify([_cand()], today="2026-06-23", run=run)  # defaults = personal prompt

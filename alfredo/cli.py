@@ -186,8 +186,8 @@ def _cmd_work_run(args) -> int:
     print(f"candidates={res['candidates']} new_items={res['items']} "
           f"followups={res['followups']} closed={res['followups_closed']} "
           f"answered={res.get('answered_closed', 0)} "
-          f"posted={n.get('posted', 0)} done={n.get('done', 0)} "
-          f"dismissed={n.get('dismissed', 0)}")
+          f"posted={n.get('posted', 0)} reposted={n.get('reposted', 0)} "
+          f"done={n.get('done', 0)} dismissed={n.get('dismissed', 0)}")
     return 0
 
 
