@@ -11,7 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 from alfredo import config
-from alfredo.shell import ShellError, run_cmd, run_wacli
+from alfredo.shell import ShellError, discard_transcript, run_cmd, run_wacli
 from alfredo.sources import transcribe
 from alfredo.sources.base import Candidate, Runner
 
@@ -49,6 +49,7 @@ def describe_media(chat: str, msg_id: str, *, run: Runner = run_cmd,
         envelope = json.loads(run(args, strip_anthropic_key=True, timeout=_VISION_TIMEOUT))
     except Exception:
         return None   # transient blip from claude -p → degrade to skip, don't abort
+    discard_transcript(envelope.get("session_id"))
     if envelope.get("is_error"):
         return None
 

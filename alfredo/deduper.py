@@ -10,7 +10,7 @@ from pathlib import Path
 
 from alfredo import config, db, store
 from alfredo.classifier import Verdict, parse_result
-from alfredo.shell import run_cmd
+from alfredo.shell import discard_transcript, run_cmd
 from alfredo.sources.base import Candidate, Runner
 
 _PROMPT = Path(__file__).parent / "deduper_prompt.md"
@@ -58,6 +58,7 @@ def _cluster(entries: list[dict], *, run: Runner = run_cmd) -> list[dict]:
             "--output-format", "json", "--model", config.CLASSIFIER_MODEL]
     raw = run(args, strip_anthropic_key=True, timeout=_DEDUPE_TIMEOUT)
     envelope = json.loads(raw)
+    discard_transcript(envelope.get("session_id"))
     if envelope.get("is_error"):
         raise DeduperError(f"claude -p failed: {envelope.get('result')!r}")
     groups = parse_result(envelope["result"])

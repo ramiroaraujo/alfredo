@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from alfredo import config
-from alfredo.shell import run_cmd
+from alfredo.shell import discard_transcript, run_cmd
 from alfredo.sources.base import Candidate, Runner
 
 _PROMPT = Path(__file__).parent / "classifier_prompt.md"
@@ -160,6 +160,7 @@ def _classify_chunk(
             raw = run(args, strip_anthropic_key=True, input_text=prompt,
                       timeout=_CLASSIFY_TIMEOUT)
             envelope = json.loads(raw)
+            discard_transcript(envelope.get("session_id"))
             if envelope.get("is_error"):
                 raise ClassifierError(f"claude -p failed: {envelope.get('result')!r}")
             rows = parse_result(envelope["result"])

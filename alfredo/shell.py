@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from pathlib import Path
 
 # wacli serializes access to its store; if another instance (e.g. another session) holds
 # it, it exits with this error. We retry instead of aborting the run.
@@ -42,6 +43,25 @@ def run_cmd(
     if proc.returncode != 0:
         raise ShellError(args, proc.returncode, proc.stderr)
     return proc.stdout
+
+
+_HEADLESS_GRAVE = Path.home() / ".claude" / "projects-headless"
+
+
+def discard_transcript(session_id: str | None) -> None:
+    """Move a one-shot claude -p transcript out of ~/.claude/projects so session
+    browsers (Orca, /resume) don't list cron runs. Best-effort, never raises.
+    Do NOT call for resumable sessions (control channel): --resume needs the
+    transcript to stay in ~/.claude/projects."""
+    if not session_id:
+        return
+    try:
+        for src in (Path.home() / ".claude" / "projects").glob(f"*/{session_id}.jsonl"):
+            dest = _HEADLESS_GRAVE / src.parent.name
+            dest.mkdir(parents=True, exist_ok=True)
+            src.rename(dest / src.name)
+    except OSError:
+        pass
 
 
 def run_wacli(args, *, run=run_cmd, attempts: int = 6, base_delay: float = 1.0,
